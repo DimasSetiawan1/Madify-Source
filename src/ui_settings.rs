@@ -141,11 +141,16 @@ impl App {
                 y += rh + gap;
             }
             5 => {
-                const KEYS: [(&str, &str); 16] = [
+                const KEYS: [(&str, &str); 22] = [
                     ("Tab baru", "Ctrl+T"), ("Tab Bara", "Ctrl+Shift+E"), ("Tutup tab", "Ctrl+W"),
-                    ("Buka lagi tab tertutup", "Ctrl+Shift+T"), ("Pindah tab", "Ctrl+Tab"), ("Kotak alamat", "Ctrl+L"),
+                    ("Buka lagi tab tertutup", "Ctrl+Shift+T"), ("Tutup jendela", "Ctrl+Shift+W"),
+                    ("Tab berikutnya", "Ctrl+Tab / PgDn"),
+                    ("Tab sebelumnya", "Ctrl+Shift+Tab / PgUp"), ("Pilih tab 1-8 / terakhir", "Ctrl+1-9"),
+                    ("Kotak alamat", "Ctrl+L / F6"),
                     ("Bookmark halaman", "Ctrl+D"), ("Riwayat", "Ctrl+H"), ("Unduhan", "Ctrl+J"), ("Cari di halaman", "Ctrl+F"),
-                    ("Jendela privat", "Ctrl+Shift+N"), ("Muat ulang", "F5"), ("Layar penuh", "F11"), ("Home page", "Alt+Home"),
+                    ("Jendela privat", "Ctrl+Shift+N"), ("Muat ulang", "F5 / Ctrl+R"),
+                    ("Perbesar halaman", "Ctrl++"), ("Perkecil halaman", "Ctrl+-"), ("Zoom 100%", "Ctrl+0"),
+                    ("Layar penuh", "F11"), ("Home page", "Alt+Home"),
                     ("Video di jendela kecil", "Alt+P"), ("Tab vertikal", "Ctrl+Shift+,"),
                 ];
                 let cols = if w >= s(620) { 2 } else { 1 };

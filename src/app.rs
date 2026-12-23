@@ -506,7 +506,8 @@ fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
     Some(match (ctrl, shift, alt) {
         (true, false, false) => match v {
             VK_T | VK_N => NewTab,
-            VK_W | VK_F4 => CloseTab,
+            VK_W => CloseTab,
+            VK_F4 => CloseTab,
             VK_L | VK_K => FocusUrl,
             VK_R => Reload,
             VK_D => Star,
@@ -514,17 +515,23 @@ fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
             VK_J => Downloads,
             VK_TAB | VK_NEXT => NextTab,
             VK_PRIOR => PrevTab,
+            VK_OEM_PLUS | VK_ADD => ZoomIn,
+            VK_OEM_MINUS | VK_SUBTRACT => ZoomOut,
+            VK_0 => ZoomReset,
             _ if (0x31..=0x39).contains(&vk) => TabN((vk - 0x31) as usize),
             _ => return None,
         },
         (true, true, false) => match v {
             VK_T => Reopen,
+            VK_W => Quit,
+            VK_R => Reload,
             VK_N => Private,
             VK_B => ToggleBar,
             VK_O => Bookmarks,
             VK_E => Burn,
             VK_OEM_COMMA => SideTabs,
-            VK_TAB => PrevTab,
+            VK_TAB | VK_PRIOR => PrevTab,
+            VK_NEXT => NextTab,
             _ => return None,
         },
         (false, false, true) => match v {
@@ -2417,6 +2424,8 @@ mod tests {
     fn pintasan() {
         assert_eq!(map_key(VK_T.0, true, false, false), Some(Cmd::NewTab));
         assert_eq!(map_key(VK_T.0, true, true, false), Some(Cmd::Reopen));
+        assert_eq!(map_key(VK_W.0, true, true, false), Some(Cmd::Quit));
+        assert_eq!(map_key(VK_BACK.0, true, false, false), None);
         assert_eq!(map_key(VK_E.0, true, true, false), Some(Cmd::Burn));
         assert_eq!(map_key(VK_P.0, false, false, true), Some(Cmd::Pip));
         assert_eq!(map_key(0x39, true, false, false), Some(Cmd::TabN(8)));

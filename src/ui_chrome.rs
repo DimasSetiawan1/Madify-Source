@@ -270,9 +270,16 @@ impl App {
             c.round(&rect(r.left + s(10), r.bottom - s(3), full, s(2)), s(1), op(k.field));
             c.round2(&rect(r.left + s(10), r.bottom - s(3), len, s(2)), s(1), 0xffe0_2a55, 0xffff_a63a);
             c.round(&rect(r.left + s(8) + len, r.bottom - s(5), s(6), s(6)), s(3), 0xffff_d070);
-        } else if on {
-            let (m, half) = ((r.left + r.right) / 2, s(13).min(tw / 4));
-            c.round2(&rect(m - half, r.bottom - s(3), half * 2, s(3)), s(2), ga, gb);
+        } else if on && t.loading && t.page == Page::Web {
+            let track = (r.right - r.left - s(20)).max(1);
+            let len = (track / 3).max(s(8));
+            let phase = (self.spin / 360.0 * (track + len) as f32) as i32;
+            let x = r.left + s(10) + phase - len;
+            let left = x.max(r.left + s(10));
+            let right = (x + len).min(r.right - s(10));
+            if right > left {
+                c.round2(&rect(left, r.bottom - s(3), right - left, s(3)), s(2), ga, gb);
+            }
         }
         if t.group != 0 {
             if let Some(col) = self.groups.get(t.group as usize - 1).map(|g| g.color) {

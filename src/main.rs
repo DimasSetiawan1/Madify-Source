@@ -216,6 +216,10 @@ unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {    if m.hwnd 
         return false;
     }
     let vk = m.wParam.0 as u16;
+    if m.hwnd == edit && GetKeyState(VK_CONTROL.0 as i32) < 0 && VIRTUAL_KEY(vk) == VK_BACK {
+        SendMessageW(edit, WM_CHAR, Some(WPARAM(0x7f)), Some(LPARAM(0)));
+        return true;
+    }
     if let Some(c) = key_to_cmd(vk) {
         dispatch(Ev::Cmd(c));
         return true;
