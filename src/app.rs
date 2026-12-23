@@ -285,6 +285,49 @@ impl Tab {
     }
 }
 
+/// Keputusan murni untuk `tick()`: kapan tab ditidurkan (1) dan kapan view-nya dilepas (2).
+/// Tanpa menyentuh mesin, supaya bisa diuji di luar WebView2.
+struct SleepPolicy {
+    sleep: Duration,
+    drop_after: Duration,
+    discard: bool,
+}
+
+impl SleepPolicy {
+    /// `over` = memakai memori di atas batas, jadi tab lain ditidurkan lebih cepat.
+    fn new(set: &Settings, total: u64) -> Self {
+        let over = set.mem_limit > 0 && total > set.mem_limit;
+        let sleep_secs = if over { set.sleep_secs.min(5) } else { set.sleep_secs };
+        Self { sleep: Duration::from_secs(sleep_secs), drop_after: Duration::from_secs(set.discard_min * 60), discard: set.discard_min > 0 }
+    }
+
+    /// 0 = reset umur tab, 1 = tidurkan, 2 = lepas view-nya, _ = tidak ada yang perlu dilakukan.
+    /// `view` = (punya view, sedang tidur); dipisah dari `Tab` supaya bisa diuji tanpa mesin.
+    /// Tab tanpa view dilewati, kecuali tab yang sedang tampil/bersuara/mengunduh/memuat:
+    /// umur `seen`-nya tetap di-reset seperti kode lama.
+    fn act(&self, t: &Tab, view: (bool, bool), active: bool, idle: Duration) -> Option<u8> {
+        if t.shown || t.audio || t.pip || t.downloads > 0 || t.loading {
+            return Some(0);
+        }
+        let (has_view, suspended) = view;
+        if !has_view {
+            return None;
+        }
+        if !suspended && idle >= self.sleep {
+            return Some(1);
+        }
+        if self.discard && idle >= self.drop_after && !active {
+            return Some(2);
+        }
+        None
+    }
+}
+
+/// Indeks Tab Bara yang waktunya habis dan tidak sedang mengunduh, untuk ditutup.
+fn burn_due(tabs: &[Tab], now: Instant) -> Option<usize> {
+    tabs.iter().position(|t| t.downloads == 0 && t.burn.is_some_and(|b| b <= now))
+}
+
 #[derive(Clone, Copy)]
 struct Colors { bar: u32, field: u32, text: u32, dim: u32, hover: u32, page: u32 }
 
@@ -1880,25 +1923,26 @@ impl App {
                 changed = true;
             }
         }
-        let over = self.set.mem_limit > 0 && total > self.set.mem_limit;
-        let sleep_secs = if over { self.set.sleep_secs.min(5) } else { self.set.sleep_secs };
-        let (sleep, drop_after) = (Duration::from_secs(sleep_secs), Duration::from_secs(self.set.discard_min * 60));
+        let policy = SleepPolicy::new(&self.set, total);
         for (i, t) in self.tabs.iter_mut().enumerate() {
-            if t.shown || t.audio || t.pip || t.downloads > 0 || t.loading {
-                t.seen = Instant::now();
-                continue;
-            }
             let idle = t.seen.elapsed();
-            let Some(v) = &mut t.view else { continue };
-            if !v.suspended && idle >= sleep {
-                v.suspend();
-                changed = true;
-            }
-            if self.set.discard_min > 0 && idle >= drop_after && i != self.active {
-                t.view = None;
-                t.back = false;
-                t.fwd = false;
-                changed = true;
+            let view = (t.view.is_some(), t.view.as_ref().is_some_and(|v| v.suspended));
+            match policy.act(t, view, i == self.active, idle) {
+                Some(0) => t.seen = Instant::now(),
+                Some(1) => {
+                    if let Some(v) = &mut t.view {
+                        v.suspend();
+                    }
+                    changed = true;
+                }
+                Some(2) => {
+                    // Tab tidur yang melewati batas dilepas total dari memori.
+                    t.view = None;
+                    t.back = false;
+                    t.fwd = false;
+                    changed = true;
+                }
+                _ => {}
             }
         }
         if self.minimized || self.intro.is_none() && self.tabs[self.active].page != Page::Home {
@@ -1918,7 +1962,7 @@ impl App {
     /// Tutup Tab Bara yang waktunya habis. Tab yang sedang mengunduh menunggu unduhannya selesai.
     fn burn_out(&mut self) -> bool {
         self.sync_dls();
-        while let Some(i) = self.tabs.iter().position(|t| t.downloads == 0 && t.burn.is_some_and(|b| b <= Instant::now())) {
+        while let Some(i) = burn_due(&self.tabs, Instant::now()) {
             if self.tabs.len() == 1 {
                 self.add_tab("madify://home", "");
             }
@@ -2531,5 +2575,117 @@ mod tests {
         assert_eq!(ids, vec![2, 1, 3]);
         assert_eq!(a.tabs[a.active].id, 3);
         assert_eq!(a.active, 2);
+    }
+
+    /// Keputusan tidur murni: tab aktif (tampil) tidak ditidurkan, tab lain tidur setelah `sleep_secs`.
+    #[test]
+    fn tidur_jadwal_dasar() {
+        let set = Settings { sleep_secs: 30, discard_min: 0, mem_limit: 0, ..Settings::default() };
+        let p = SleepPolicy::new(&set, 200);
+        let mut t = tab(1, "https://a.test/");
+        let d = |s| Duration::from_millis(s);
+        let awake = (true, false);
+        let asleep = (true, true);
+        // Tab aktif sedang tampil: reset umur, tidak tidur.
+        t.shown = true;
+        assert_eq!(p.act(&t, awake, true, d(31_000)), Some(0));
+        // Tab lain yang baru dibuka: belum diputuskan.
+        t.shown = false;
+        assert_eq!(p.act(&t, awake, false, d(5_000)), None);
+        // Tab lain yang lewat batas: ditidurkan.
+        assert_eq!(p.act(&t, awake, false, d(30_000)), Some(1));
+        // Sudah tidur: tidak ditidurkan dua kali; tanpa `discard_min` view tidak dilepas.
+        assert_eq!(p.act(&t, asleep, false, d(30_000)), None);
+        // `discard_min` 0 = view tidak pernah dilepas walau lama.
+        assert_eq!(p.act(&t, asleep, false, d(9_999_999)), None);
+        // Tab tanpa view dilewati (tidak ditidurkan, tidak direset).
+        assert_eq!(p.act(&t, (false, false), false, d(30_000)), None);
+    }
+
+    /// Tab bersuara, mengunduh, atau memuat tidak ditidurkan; yang menampilkan foto/
+    /// video di jendela kecil (PiP) juga tidak.
+    #[test]
+    fn tab_aktif_bersuara_mengunduh_loading_pip() {
+        let set = Settings { sleep_secs: 30, discard_min: 1, mem_limit: 0, ..Settings::default() };
+        let p = SleepPolicy::new(&set, 200);
+        let mut t = tab(1, "https://a.test/");
+        let d = |s| Duration::from_millis(s);
+        // Masing-masing penanda menahan tab supaya tidak ditidurkan.
+        for (nama, ubah) in [
+            ("audio", (|t: &mut Tab| t.audio = true) as fn(&mut Tab)),
+            ("downloads", |t: &mut Tab| t.downloads = 1),
+            ("loading", |t: &mut Tab| t.loading = true),
+            ("pip", |t: &mut Tab| t.pip = true),
+        ] {
+            let mut x = tab(2, "https://b.test/");
+            ubah(&mut x);
+            assert_eq!(p.act(&x, (true, false), false, d(60_000)), Some(0), "{nama}");
+            assert!(x.can_sleep() == false, "{nama}");
+        }
+        // Tab yang sedang ditampilkan punya status sama, tapi tab lain yang sudah tua ditidurkan.
+        t.seen = Instant::now();
+        assert_eq!(p.act(&t, (true, false), false, d(30_000)), Some(1));
+    }
+
+    /// Batas memori terlampaui: jadwal tidur dipendekkan ke 5 detik.
+    #[test]
+    fn batas_memori_mempercepat_tidur() {
+        let set = Settings { sleep_secs: 30, discard_min: 0, mem_limit: 800, ..Settings::default() };
+        let t = tab(1, "https://a.test/");
+        let d = |s| Duration::from_millis(s);
+        let awake = (true, false);
+        // Di bawah batas: 30 detik belum tidur.
+        assert_eq!(SleepPolicy::new(&set, 400).act(&t, awake, false, d(10_000)), None);
+        // Di atas batas: 5 detik sudah tidur.
+        assert_eq!(SleepPolicy::new(&set, 900).act(&t, awake, false, d(5_000)), Some(1));
+        assert_eq!(SleepPolicy::new(&set, 900).act(&t, awake, false, d(4_999)), None);
+        // `mem_limit` 0 = tanpa batas.
+        let set0 = Settings { mem_limit: 0, ..set.clone() };
+        assert_eq!(SleepPolicy::new(&set0, 10_000).act(&t, awake, false, d(10_000)), None);
+    }
+
+    /// Tab yang sudah tidur dan lewat `discard_min` dilepas view-nya, kecuali tab aktif.
+    #[test]
+    fn lepas_dari_memori_setelah_batas() {
+        let set = Settings { sleep_secs: 30, discard_min: 1, mem_limit: 0, ..Settings::default() };
+        let p = SleepPolicy::new(&set, 200);
+        let t = tab(1, "https://a.test/");
+        let d = |s| Duration::from_millis(s);
+        let asleep = (true, true);
+        let awake = (true, false);
+        // Lewat 1 menit dan sudah tidur: dilepas.
+        assert_eq!(p.act(&t, asleep, false, d(60_000)), Some(2));
+        // Tab aktif tidak pernah dilepas view-nya.
+        assert_eq!(p.act(&t, asleep, true, d(60_000)), None);
+        // Belum cukup lama: tidak dilepas (masih ditidurkan dulu).
+        assert_eq!(p.act(&t, asleep, false, d(59_000)), None);
+        // Belum tidur: ditidurkan dulu, belum dilepas.
+        assert_eq!(p.act(&t, awake, false, d(60_000)), Some(1));
+    }
+
+    /// Tab Bara: yang waktunya habis ditutup, yang masih mengunduh menunggu, yang belum habis belum.
+    #[test]
+    fn tab_bara_habis_waktunya() {
+        let now = Instant::now();
+        let bar = |id: u64, burn: Option<Instant>, downloads: i32| {
+            let mut t = tab(id, &format!("https://{id}.test/"));
+            t.burn = burn;
+            t.downloads = downloads;
+            t
+        };
+        // Yang waktunya sudah lewat ditutup; yang masih mengunduh menunggu; yang belum habis belum.
+        let tabs = vec![
+            bar(1, Some(now - Duration::from_secs(1)), 0),
+            bar(2, Some(now - Duration::from_secs(1)), 1),
+            bar(3, Some(now + Duration::from_secs(60)), 0),
+            bar(4, None, 0),
+        ];
+        assert_eq!(burn_due(&tabs, now), Some(0));
+        // Yang mengunduh sudah selesai: ikut ditutup.
+        let tabs2 = vec![bar(2, Some(now - Duration::from_secs(1)), 0)];
+        assert_eq!(burn_due(&tabs2, now), Some(0));
+        // Belum ada yang waktunya habis: tidak ada yang ditutup.
+        let tabs3 = vec![bar(1, Some(now + Duration::from_secs(30)), 0), bar(2, None, 0)];
+        assert_eq!(burn_due(&tabs3, now), None);
     }
 }
