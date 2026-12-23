@@ -491,7 +491,7 @@ mod tests {
         a.crx_download(id.into());
         // Tidak diunduh ulang: `ext_busy` tetap kosong dan unduhan tidak hilang ke halaman Unduhan.
         assert!(a.ext_busy.is_none());
-        assert!(a.dls.is_empty());
+        assert!(a.dls.items.is_empty());
         // Alurnya membuka halaman Ekstensi, bukan memasang ulang.
         assert!(a.tabs.iter().any(|t| t.page == Page::Extensions));
     }

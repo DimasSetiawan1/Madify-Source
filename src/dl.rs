@@ -116,13 +116,25 @@ impl Dl {
     }
 }
 
+/// Keadaan fitur unduhan: daftar unduhan sesi ini beserta aturan yang mengurusnya.
+/// `App` hanya menyimpan struct ini dan meneruskan kejadian ke method-nya.
+pub struct Dls {
+    pub(super) items: Vec<Dl>,
+}
+
+impl Dls {
+    pub(super) fn new() -> Self {
+        Self { items: vec![] }
+    }
+}
+
 impl App {
     pub(super) fn load_dls(&mut self) {
         if self.private {
             return;
         }
         for d in load::<Vec<Saved>>(&self.dir, "unduhan.json").unwrap_or_default() {
-            self.dls.push(Dl {
+            self.dls.items.push(Dl {
                 op: None, tab: 0, keep: true, path: d.path, host: d.host, got: d.size, total: d.size, state: State::Done, why: "",
                 marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
             });
@@ -130,7 +142,7 @@ impl App {
     }
 
     fn save_dls(&mut self) {
-        let v: Vec<Saved> = self.dls.iter().filter(|d| d.keep && d.state == State::Done)
+        let v: Vec<Saved> = self.dls.items.iter().filter(|d| d.keep && d.state == State::Done)
             .map(|d| Saved { path: d.path.clone(), host: d.host.clone(), size: d.got }).collect();
         let v = &v[v.len().saturating_sub(100)..];
         if !self.private {
@@ -146,40 +158,28 @@ impl App {
             why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
         };
         d.poll();
-        self.dls.push(d);
+        self.dls.items.push(d);
     }
 
     pub(super) fn dl_running(&self) -> bool {
-        self.dls.iter().any(|d| d.state == State::Run)
+        self.dls.running()
     }
 
     /// Jumlah unduhan yang sedang berjalan untuk satu tab. Dihitung langsung dari daftar
     /// unduhan (yang diperbarui `dl_poll`), bukan dari penghitung kejadian.
     pub(super) fn dl_count(&self, tab: u64) -> i32 {
-        self.dls.iter().filter(|d| d.tab == tab && d.state == State::Run).count() as i32
+        self.dls.count(tab)
     }
 
     /// Perbarui semua unduhan yang belum selesai.
     pub(super) fn dl_poll(&mut self) {
-        let mut done = false;
-        for d in self.dls.iter_mut().filter(|d| d.op.is_some()) {
-            d.poll();
-            if d.state == State::Done {
-                d.op = None;
-                done = true;
-            } else if d.state == State::Stopped {
-                // Unduhan yang dihentikan tidak akan berubah lagi; lepas operasinya
-                // supaya tidak terus dibaca tiap tick.
-                d.op = None;
-            }
-        }
-        if done {
+        if self.dls.poll() {
             self.save_dls();
         }
     }
 
     pub(super) fn dl_act(&mut self, i: usize, what: u8) {
-        let Some(d) = self.dls.get_mut(i) else { return };
+        let Some(d) = self.dls.items.get_mut(i) else { return };
         match (what, &d.op) {
             (0 | 3, _) if !d.path.exists() => self.modals.push(Modal::Msg(tr("Berkasnya sudah tidak ada di folder unduhan.").into())),
             (0, _) => unsafe {
@@ -203,17 +203,48 @@ impl App {
                 }
             }
             (4, _) => {
-                self.dls.remove(i);
+                self.dls.items.remove(i);
                 self.save_dls();
             }
             _ => {}
         }
         self.dl_poll();
     }
+}
+
+impl Dls {
+    fn running(&self) -> bool {
+        self.items.iter().any(|d| d.state == State::Run)
+    }
+
+    fn count(&self, tab: u64) -> i32 {
+        self.items.iter().filter(|d| d.tab == tab && d.state == State::Run).count() as i32
+    }
+
+    /// Perbarui unduhan yang masih memegang operasi COM. Mengembalikan `true` bila ada
+    /// unduhan yang baru saja selesai (perlu disimpan ke disk).
+    fn poll(&mut self) -> bool {
+        let mut done = false;
+        for d in self.items.iter_mut().filter(|d| d.op.is_some()) {
+            d.poll();
+            if d.state == State::Done {
+                d.op = None;
+                done = true;
+            } else if d.state == State::Stopped {
+                // Unduhan yang dihentikan tidak akan berubah lagi; lepas operasinya
+                // supaya tidak terus dibaca tiap tick.
+                d.op = None;
+            }
+        }
+        done
+    }
+}
+
+impl App {
 
     /// Lebar pil unduhan di toolbar; 0 bila tidak ada unduhan pada sesi ini.
     pub(super) fn dl_pill_w(&self, w: i32) -> i32 {
-        let show = self.dls.iter().any(|d| d.op.is_some() || d.active > Duration::ZERO);
+        let show = self.dls.items.iter().any(|d| d.op.is_some() || d.active > Duration::ZERO);
         if show && w > self.s(700) { self.s(150) } else { 0 }
     }
 
@@ -223,7 +254,7 @@ impl App {
         let g = self.glow(Hit::Downloads);
         c.round(&r, s(16), op(lerp(k.hover, self.ac(), g * 0.6)));
         c.round(&inset(&r, 1), s(15), op(lerp(k.field, k.hover, g)));
-        let run: Vec<&Dl> = self.dls.iter().filter(|d| d.state == State::Run).collect();
+        let run: Vec<&Dl> = self.dls.items.iter().filter(|d| d.state == State::Run).collect();
         let (got, total) = run.iter().fold((0i64, 0i64), |a, d| (a.0 + d.got, a.1 + d.total.max(d.got)));
         let part = if run.is_empty() { 1.0 } else { got as f32 / total.max(1) as f32 };
         let d = rect(r.left + s(7), r.top + s(6), s(20), s(20));
@@ -231,7 +262,7 @@ impl App {
         c.arc(&d, s(2), op(self.ac()), -90.0, (360.0 * part).max(6.0));
         c.text("\u{E896}", &d, &self.fonts.tiny, self.ac(), CENTER);
         let text = if run.is_empty() {
-            let d = self.dls.iter().rev().find(|d| d.op.is_some() || d.active > Duration::ZERO);
+            let d = self.dls.items.iter().rev().find(|d| d.op.is_some() || d.active > Duration::ZERO);
             tr(match d.map(|d| d.state) { Some(State::Paused) => "Dijeda", Some(State::Stopped) => "Unduhan", _ => "Selesai" }).to_string()
         } else {
             format!("{:.0}%  ·  {}/s", part * 100.0, size(run.iter().map(|d| d.speed).sum()))
@@ -251,12 +282,12 @@ impl App {
         let w = s(860).min(area.right - s(40));
         let x = (area.right - w) / 2;
         let rh = s(98);
-        let n = self.dls.len();
+        let n = self.dls.items.len();
         self.scroll_max = (s(150) + n as i32 * rh - (area.bottom - area.top)).max(0);
         let y0 = area.top + s(20) - self.scroll;
-        let run = self.dls.iter().filter(|d| d.state == State::Run).count();
+        let run = self.dls.items.iter().filter(|d| d.state == State::Run).count();
         let sub = if run > 0 {
-            trf("{} berjalan  ·  {}/dtk", &[&run, &size(self.dls.iter().map(|d| d.speed).sum())])
+            trf("{} berjalan  ·  {}/dtk", &[&run, &size(self.dls.items.iter().map(|d| d.speed).sum())])
         } else {
             trf("{} berkas", &[&n])
         };
@@ -275,7 +306,7 @@ impl App {
                 continue;
             }
             self.card(&c, &r, 0.0);
-            let d = &self.dls[i];
+            let d = &self.dls.items[i];
             let (state, part, name, host, info, why) = (d.state, d.part(), d.name(), d.host.clone(), d.info(), d.why);
             let resumable = d.op.as_ref().is_some_and(engine::dl_can_resume);
             // tombol, dari kanan ke kiri
@@ -376,7 +407,7 @@ mod tests {
         let dls = [dl(7, State::Run), dl(7, State::Run), dl(7, State::Done), dl(7, State::Paused),
             dl(8, State::Run), dl(0, State::Run)];
         let mut app = super::super::tests::app();
-        app.dls = Vec::from(dls);
+        app.dls.items = Vec::from(dls);
         // Hanya unduhan yang benar-benar berjalan yang dihitung.
         assert_eq!(app.dl_count(7), 2);
         assert_eq!(app.dl_count(8), 1);
@@ -390,10 +421,10 @@ mod tests {
         // Unduhan yang berhenti (Stopped) harus melepas pegangan COM-nya,
         // tanpa mengubah statusnya menjadi selesai.
         let mut app = super::super::tests::app();
-        app.dls = vec![dl(3, State::Stopped)];
+        app.dls.items = vec![dl(3, State::Stopped)];
         app.dl_poll();
-        assert!(matches!(app.dls[0].state, State::Stopped));
-        assert!(app.dls[0].op.is_none());
+        assert!(matches!(app.dls.items[0].state, State::Stopped));
+        assert!(app.dls.items[0].op.is_none());
         assert!(!app.dl_running());
     }
 }

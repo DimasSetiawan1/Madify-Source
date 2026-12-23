@@ -440,7 +440,8 @@ pub struct App {
     /// Bar ditampilkan sementara di layar penuh karena kursor menyentuh tepi atas.
     peek: bool,
     timers: (bool, bool),
-    dls: Vec<dl::Dl>,
+    /// State fitur unduhan (lihat dl.rs).
+    dls: dl::Dls,
     intro: Option<intro::Intro>,
     account: Option<Account>,
     photo: Option<Rc<Image>>,
@@ -618,7 +619,7 @@ impl App {
             lava: 0,
             peek: false,
             timers: (false, false),
-            dls: vec![],
+            dls: dl::Dls::new(),
             intro: None,
             account: None,
             photo: None,
@@ -2398,7 +2399,7 @@ mod tests {
             minute: 99, content: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
             tog: [0.0; 6], side_scroll: 0, offer_w: 0, side_seen: 0, place: None, is_default: false, spin: 0.0,
             anim_ms: 0, section: 0, scroll_max: 0, thumbs: vec![], own_thumb: None, doused: None, lava: 0,
-            peek: false, timers: (false, false), dls: vec![], intro: None, account: None, photo: None,
+            peek: false, timers: (false, false), dls: dl::Dls::new(), intro: None, account: None, photo: None,
             login: None, news: None, fetching: false, upd: None, asked: None, exts: vec![], ext_pop: None,
             ext_busy: None, ext_synced: false, ext_asked: None, ext_tx, ext_rx,
         }
