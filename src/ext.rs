@@ -39,6 +39,23 @@ pub struct ExtPop {
     top: i32,
 }
 
+pub(super) struct State {
+    pub(super) exts: Vec<Ext>,
+    pub(super) pop: Option<ExtPop>,
+    pub(super) busy: Option<String>,
+    pub(super) synced: bool,
+    pub(super) asked: Option<Instant>,
+    pub(super) tx: std::sync::mpsc::Sender<crx::Msg>,
+    pub(super) rx: std::sync::mpsc::Receiver<crx::Msg>,
+}
+
+impl State {
+    pub(super) fn new() -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        Self { exts: vec![], pop: None, busy: None, synced: false, asked: None, tx, rx }
+    }
+}
+
 impl Drop for ExtPop {
     fn drop(&mut self) {
         self.view = None;
@@ -83,31 +100,31 @@ impl App {
 
     fn push_ext(&mut self, id: String, on: bool, gone: bool, pin: bool, info: Info) {
         let icon = info.icon.as_deref().and_then(Image::from_file);
-        self.exts.retain(|e| e.id != id);
-        self.exts.push(Ext { id, on, gone, pin, info, icon });
+        self.extension.exts.retain(|e| e.id != id);
+        self.extension.exts.push(Ext { id, on, gone, pin, info, icon });
     }
 
     fn save_exts(&mut self) {
-        let v: Vec<Saved> = self.exts.iter().map(|e| Saved { id: e.id.clone(), on: e.on, gone: e.gone, pin: e.pin }).collect();
+        let v: Vec<Saved> = self.extension.exts.iter().map(|e| Saved { id: e.id.clone(), on: e.on, gone: e.gone, pin: e.pin }).collect();
         Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "ekstensi.json", &v);
     }
 
     /// Yang terpasang, dengan nomor urutnya di daftar.
     fn live_exts(&self) -> impl Iterator<Item = (usize, &Ext)> {
-        self.exts.iter().enumerate().filter(|(_, e)| !e.gone)
+        self.extension.exts.iter().enumerate().filter(|(_, e)| !e.gone)
     }
 
     /// Samakan ekstensi di mesin web dengan daftar kita. Butuh satu tab situs yang menyala.
     pub(super) fn sync_exts(&mut self) {
-        if self.exts.is_empty() || self.private {
+        if self.extension.exts.is_empty() || self.private {
             return;
         }
         let Some(v) = self.tabs.iter().filter(|t| t.burn.is_none()).find_map(|t| t.view.as_ref()) else { return };
-        v.sync_exts(self.exts.iter().map(|e| (e.id.clone(), crx::folder(&self.dir, &e.id), e.on, e.gone)).collect());
+        v.sync_exts(self.extension.exts.iter().map(|e| (e.id.clone(), crx::folder(&self.dir, &e.id), e.on, e.gone)).collect());
     }
 
     fn ext_job(&mut self, f: impl FnOnce() -> Option<crx::Msg> + Send + 'static) {
-        let (tx, hwnd) = (self.ext_tx.clone(), self.hwnd.0 as isize);
+        let (tx, hwnd) = (self.extension.tx.clone(), self.hwnd.0 as isize);
         std::thread::spawn(move || {
             // Panik di utas pekerja tidak boleh membuat `ext_busy` terkunci selamanya:
             // tangkap, lalu tetap kirim pesan gagal agar `ext_msg` membersihkan `ext_busy`.
@@ -126,10 +143,10 @@ impl App {
         if self.live_exts().any(|(_, e)| e.id == id) {
             return self.open_page(Page::Extensions);
         }
-        if self.ext_busy.is_some() {
+        if self.extension.busy.is_some() {
             return;
         }
-        self.ext_busy = Some(id.clone());
+        self.extension.busy = Some(id.clone());
         let (dir, path) = (self.dir.clone(), crx::download_path(&self.dir, &id));
         self.ext_job(move || {
             let raw = std::fs::read(&path).map_err(|e| e.to_string());
@@ -144,11 +161,11 @@ impl App {
 
     /// Cari versi baru ekstensi sekali sehari.
     pub(super) fn refresh_exts(&mut self) {
-        let due = self.ext_asked.is_none_or(|t| t.elapsed() > Duration::from_secs(24 * 3600));
-        if self.private || !self.set.updates || !due || self.exts.iter().all(|e| e.gone) {
+        let due = self.extension.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(24 * 3600));
+        if self.private || !self.set.updates || !due || self.extension.exts.iter().all(|e| e.gone) {
             return;
         }
-        self.ext_asked = Some(Instant::now());
+        self.extension.asked = Some(Instant::now());
         let (dir, list) = (self.dir.clone(), self.live_exts().map(|(_, e)| (e.id.clone(), e.info.clone())).collect::<Vec<_>>());
         self.ext_job(move || {
             list.iter().for_each(|(id, i)| crx::refresh(&dir, id, i));
@@ -157,8 +174,8 @@ impl App {
     }
 
     pub(super) fn ext_msg(&mut self) {
-        while let Ok(m) = self.ext_rx.try_recv() {
-            self.ext_busy = None;
+        while let Ok(m) = self.extension.rx.try_recv() {
+            self.extension.busy = None;
             match m {
                 crx::Msg::Ready(id, info) => self.modals.push(Modal::AskExt(id, info)),
                 crx::Msg::Failed(e) => self.modals.push(Modal::Msg(format!("{}\n\n{e}", tr("Ekstensi tidak bisa dipasang.")))),
@@ -182,12 +199,12 @@ impl App {
                 self.sync_exts();
             }
             ExtEv::Added(id, r) => {
-                let name = self.exts.iter().find(|e| e.id == id).map(|e| e.info.name.clone()).unwrap_or_default();
+                let name = self.extension.exts.iter().find(|e| e.id == id).map(|e| e.info.name.clone()).unwrap_or_default();
                 match r {
                     Ok(true) => self.modals.push(Modal::Msg(trf("{} sudah terpasang. Muat ulang halaman yang sudah terbuka supaya ikut berjalan di sana.", &[&name]))),
                     Ok(false) => {}
                     Err(e) => {
-                        self.exts.retain(|e| e.id != id);
+                        self.extension.exts.retain(|e| e.id != id);
                         self.save_exts();
                         let _ = std::fs::remove_dir_all(crx::folder(&self.dir, &id));
                         self.modals.push(Modal::Msg(format!("{} {name}\n\n{e}", tr("Ekstensi tidak bisa dipasang."))));
@@ -195,13 +212,13 @@ impl App {
                 }
             }
             ExtEv::Gone(id) => {
-                self.exts.retain(|e| e.id != id);
+                self.extension.exts.retain(|e| e.id != id);
                 self.save_exts();
                 let _ = std::fs::remove_dir_all(crx::folder(&self.dir, &id));
                 crx::discard(&self.dir, &id);
             }
             ExtEv::Remove(id) => {
-                if let Some(e) = self.exts.iter_mut().find(|e| e.id == id) {
+                if let Some(e) = self.extension.exts.iter_mut().find(|e| e.id == id) {
                     e.gone = true;
                     e.icon = None;
                 }
@@ -210,13 +227,13 @@ impl App {
             }
             ExtEv::Open(id) => self.open_ext(&id),
             ExtEv::Pin(id) => {
-                if let Some(e) = self.exts.iter_mut().find(|e| e.id == id) {
+                if let Some(e) = self.extension.exts.iter_mut().find(|e| e.id == id) {
                     e.pin = !e.pin;
                 }
                 self.save_exts();
             }
             ExtEv::Switch(id) => {
-                if let Some(e) = self.exts.iter_mut().find(|e| e.id == id && !e.gone) {
+                if let Some(e) = self.extension.exts.iter_mut().find(|e| e.id == id && !e.gone) {
                     e.on = !e.on;
                 }
                 self.save_exts();
@@ -224,8 +241,8 @@ impl App {
             }
             ExtEv::Confirm(id) => self.modals.push(Modal::AskExtGone(id)),
             ExtEv::Blur(h) => {
-                if self.ext_pop.as_ref().is_some_and(|p| p.hwnd.0 as isize == h) {
-                    self.ext_pop = None;
+                if self.extension.pop.as_ref().is_some_and(|p| p.hwnd.0 as isize == h) {
+                    self.extension.pop = None;
                 }
             }
             ExtEv::Size(w, h) => self.size_ext(w, h),
@@ -239,10 +256,10 @@ impl App {
                 if self.live_exts().any(|(_, e)| e.id == id) {
                     return self.open_page(Page::Extensions);
                 }
-                if self.ext_busy.is_some() {
+                if self.extension.busy.is_some() {
                     return;
                 }
-                self.ext_busy = Some(id.clone());
+                self.extension.busy = Some(id.clone());
                 let dir = self.dir.clone();
                 self.ext_job(move || {
                     Some(match crx::fetch(&dir, &id) {
@@ -254,12 +271,12 @@ impl App {
             SHOP => self.open_new(crx::STORE),
             PUZZLE => self.modals.push(Modal::ExtMenu),
             OPEN => {
-                if let Some(id) = self.exts.get(i).filter(|e| !e.gone).map(|e| e.id.clone()) {
+                if let Some(id) = self.extension.exts.get(i).filter(|e| !e.gone).map(|e| e.id.clone()) {
                     self.open_ext(&id);
                 }
             }
             _ => {
-                let Some(e) = self.exts.get_mut(i).filter(|e| !e.gone) else { return };
+                let Some(e) = self.extension.exts.get_mut(i).filter(|e| !e.gone) else { return };
                 let id = e.id.clone();
                 match what {
                     SWITCH => {
@@ -283,7 +300,7 @@ impl App {
     }
 
     fn open_ext(&mut self, id: &str) {
-        let Some(e) = self.exts.iter().find(|e| e.id == id && !e.gone) else { return };
+        let Some(e) = self.extension.exts.iter().find(|e| e.id == id && !e.gone) else { return };
         let page = if e.info.popup.is_empty() { &e.info.options } else { &e.info.popup };
         if page.is_empty() || !e.on {
             return self.open_page(Page::Extensions);
@@ -299,17 +316,17 @@ impl App {
             let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW, crate::EXTWIN, None, WS_POPUP, p.x - w, p.y, w, h, Some(self.hwnd), None, None, None) else { return };
             let round = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, 4);
-            self.ext_pop = Some(ExtPop { hwnd, url, view: None, right: p.x, top: p.y });
+            self.extension.pop = Some(ExtPop { hwnd, url, view: None, right: p.x, top: p.y });
             let _ = ShowWindow(hwnd, SW_SHOW);
             if let Err(e) = engine::create_view(&env, hwnd, POP_ID, false) {
-                self.ext_pop = None;
+                self.extension.pop = None;
                 self.modals.push(Modal::Msg(format!("{}\n\n{e}", tr("Halaman tidak bisa dibuka."))));
             }
         }
     }
 
     pub(super) fn ext_view(&mut self, ctl: ICoreWebView2Controller) {
-        let (Some(p), Some(env)) = (&mut self.ext_pop, &self.env) else {
+        let (Some(p), Some(env)) = (&mut self.extension.pop, &self.env) else {
             let _ = unsafe { ctl.Close() };
             return;
         };
@@ -325,7 +342,7 @@ impl App {
     }
 
     pub(super) fn ext_loaded(&mut self) {
-        if let Some(v) = self.ext_pop.as_ref().and_then(|p| p.view.as_ref()) {
+        if let Some(v) = self.extension.pop.as_ref().and_then(|p| p.view.as_ref()) {
             v.measure(120);
             v.measure(900);
         }
@@ -334,7 +351,7 @@ impl App {
     /// Sesuaikan jendela dengan isi halamannya, dengan batas yang sama seperti Chrome.
     fn size_ext(&mut self, w: i32, h: i32) {
         let (w, h) = (self.s(w.clamp(240, 800)), self.s(h.clamp(80, 600)));
-        let Some(p) = &self.ext_pop else { return };
+        let Some(p) = &self.extension.pop else { return };
         let left = unsafe {
             let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
@@ -364,12 +381,12 @@ impl App {
 
     /// Ikon asli ekstensi ke-i, bila berhasil dimuat dari manifest.
     pub(super) fn ext_icon(&self, i: usize) -> Option<&Image> {
-        self.exts.get(i).and_then(|e| e.icon.as_ref())
+        self.extension.exts.get(i).and_then(|e| e.icon.as_ref())
     }
 
     /// Data satu ekstensi untuk menu klik-kanan: (id, nama, aktif, tersemat).
     pub(super) fn ext_at(&self, i: usize) -> Option<(String, String, bool, bool)> {
-        self.exts.get(i).filter(|e| !e.gone).map(|e| (e.id.clone(), e.info.name.clone(), e.on, e.pin))
+        self.extension.exts.get(i).filter(|e| !e.gone).map(|e| (e.id.clone(), e.info.name.clone(), e.on, e.pin))
     }
 
     /// Tombol pasang di kotak alamat, saat halaman ekstensi di Chrome Web Store terbuka.
@@ -381,7 +398,7 @@ impl App {
         let id = crx::store_id(&t.url)?;
         Some(if self.live_exts().any(|(_, e)| e.id == id) {
             "Terpasang"
-        } else if self.ext_busy.is_some() {
+        } else if self.extension.busy.is_some() {
             "Mengunduh…"
         } else {
             "Pasang di Madify"
@@ -425,11 +442,11 @@ impl App {
             }
             self.card(&c, &r, 0.0);
             let (on, name, about, more) = {
-                let e = &self.exts[i];
+                let e = &self.extension.exts[i];
                 (e.on, format!("{}  {}", e.info.name, e.info.version), e.info.about.clone(), !e.info.options.is_empty())
             };
             let cy = (r.top + r.bottom) / 2;
-            match &self.exts[i].icon {
+            match &self.extension.exts[i].icon {
                 Some(m) => c.image(m, &rect(x + s(18), cy - s(18), s(36), s(36))),
                 None => self.chip(&c, x + s(18), cy, s(36), "\u{EA86}"),
             }
@@ -449,7 +466,7 @@ impl App {
                 self.button(&c, rect(end - s(34), cy - s(17), s(34), s(34)), "\u{E713}", Hit::Ext(i, OPTIONS), true, Some(k.dim));
                 end -= s(38);
             }
-            let pinned = self.exts[i].pin;
+            let pinned = self.extension.exts[i].pin;
             let pc = if pinned { self.ac() } else { k.dim };
             self.button(&c, rect(end - s(34), cy - s(17), s(34), s(34)), "\u{E718}", Hit::Ext(i, PIN), true, Some(pc));
             end -= s(38);
@@ -487,10 +504,10 @@ mod tests {
         let mut a = super::super::tests::app();
         let id = "ddkjiahejlhfcafbddmgiahcphecmpfh";
         a.tabs.push(super::super::tests::tab(1, "https://a.test/"));
-        a.exts.push(Ext { id: id.into(), on: true, gone: false, pin: false, info: Info::default(), icon: None });
+        a.extension.exts.push(Ext { id: id.into(), on: true, gone: false, pin: false, info: Info::default(), icon: None });
         a.crx_download(id.into());
         // Tidak diunduh ulang: `ext_busy` tetap kosong dan unduhan tidak hilang ke halaman Unduhan.
-        assert!(a.ext_busy.is_none());
+        assert!(a.extension.busy.is_none());
         assert!(a.dls.items.is_empty());
         // Alurnya membuka halaman Ekstensi, bukan memasang ulang.
         assert!(a.tabs.iter().any(|t| t.page == Page::Extensions));
@@ -501,9 +518,9 @@ mod tests {
     fn tangkap_crx_berkas_hilang_jadi_pesan_gagal() {
         let mut a = super::super::tests::app();
         a.crx_download("ddkjiahejlhfcafbddmgiahcphecmpfh".into());
-        assert!(a.ext_busy.is_some());
+        assert!(a.extension.busy.is_some());
         // Pekerjaan di thread lain akan mengirim pesan gagal; `ext_msg` yang membersihkannya.
-        let m = a.ext_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let m = a.extension.rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(matches!(m, crx::Msg::Failed(_)));
     }
 }

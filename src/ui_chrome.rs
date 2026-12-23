@@ -18,17 +18,17 @@ impl App {
         c.fill(&rect(0, 0, w, h), base);
 
         // kartu pemberitahuan versi baru
-        if let Some(v) = self.news.as_ref().map(|n| n.version.clone()) {
+        if let Some(v) = self.update.news.as_ref().map(|n| n.version.clone()) {
             let r = rect(s(10), h - s(NOTICE) + s(4), w - s(20), s(NOTICE - 12));
             c.round2(&r, self.rs(R_CARD), ga, gb);
             c.round(&inset(&r, s(1)), s(15), op(lerp(k.field, ga & 0xffffff, 0.10)));
             c.logo(r.left + s(16), r.top + s(11), s(32));
             let close = rect(r.right - s(42), r.top + s(11), s(32), s(32));
             self.button(&c, close, "\u{E8BB}", Hit::NoNews, true, Some(k.dim));
-            let label = if self.fetching { "Mengunduh…" } else { "Perbarui" };
+            let label = if self.update.fetching { "Mengunduh…" } else { "Perbarui" };
             let bw = c.text_width(tr(label), &self.fonts.semi) + s(62);
             let b = rect(close.left - s(8) - bw, r.top + s(9), bw, s(36));
-            self.pill(&c, b, "\u{E896}", label, Hit::Upgrade, !self.fetching);
+            self.pill(&c, b, "\u{E896}", label, Hit::Upgrade, !self.update.fetching);
             let l = r.left + s(62);
             c.text(&trf("Madify {} sudah tersedia", &[&v]), &RECT { left: l, top: r.top + s(8), right: b.left - s(10), bottom: r.top + s(29) }, &self.fonts.bold, k.text, LEFT);
             let sub = tr("Madify dibuka ulang setelah diperbarui, tab kamu tetap ada");

@@ -293,6 +293,9 @@ struct SleepPolicy {
     discard: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SleepAction { ResetAge, Suspend, DropView }
+
 impl SleepPolicy {
     /// `over` = memakai memori di atas batas, jadi tab lain ditidurkan lebih cepat.
     fn new(set: &Settings, total: u64) -> Self {
@@ -301,31 +304,35 @@ impl SleepPolicy {
         Self { sleep: Duration::from_secs(sleep_secs), drop_after: Duration::from_secs(set.discard_min * 60), discard: set.discard_min > 0 }
     }
 
-    /// 0 = reset umur tab, 1 = tidurkan, 2 = lepas view-nya, _ = tidak ada yang perlu dilakukan.
     /// `view` = (punya view, sedang tidur); dipisah dari `Tab` supaya bisa diuji tanpa mesin.
     /// Tab tanpa view dilewati, kecuali tab yang sedang tampil/bersuara/mengunduh/memuat:
     /// umur `seen`-nya tetap di-reset seperti kode lama.
-    fn act(&self, t: &Tab, view: (bool, bool), active: bool, idle: Duration) -> Option<u8> {
+    fn act(&self, t: &Tab, view: (bool, bool), active: bool, idle: Duration) -> Vec<SleepAction> {
         if t.shown || t.audio || t.pip || t.downloads > 0 || t.loading {
-            return Some(0);
+            return vec![SleepAction::ResetAge];
         }
         let (has_view, suspended) = view;
         if !has_view {
-            return None;
+            return Vec::new();
         }
+        let mut actions = Vec::new();
         if !suspended && idle >= self.sleep {
-            return Some(1);
+            actions.push(SleepAction::Suspend);
         }
         if self.discard && idle >= self.drop_after && !active {
-            return Some(2);
+            actions.push(SleepAction::DropView);
         }
-        None
+        actions
     }
 }
 
 /// Indeks Tab Bara yang waktunya habis dan tidak sedang mengunduh, untuk ditutup.
 fn burn_due(tabs: &[Tab], now: Instant) -> Option<usize> {
     tabs.iter().position(|t| t.downloads == 0 && t.burn.is_some_and(|b| b <= now))
+}
+
+fn keep_wallpaper(minimized: bool, intro_showing: bool, page: Page) -> bool {
+    !minimized && (intro_showing || page == Page::Home)
 }
 
 #[derive(Clone, Copy)]
@@ -446,20 +453,8 @@ pub struct App {
     account: Option<Account>,
     photo: Option<Rc<Image>>,
     login: Option<intro::Login>,
-    /// Versi baru yang ditawarkan, dan apakah installernya sedang diunduh.
-    news: Option<update::News>,
-    fetching: bool,
-    upd: Option<std::sync::mpsc::Receiver<update::Msg>>,
-    asked: Option<Instant>,
-    exts: Vec<ext::Ext>,
-    ext_pop: Option<ext::ExtPop>,
-    /// Ekstensi yang sedang diunduh.
-    ext_busy: Option<String>,
-    /// Daftar ekstensi sudah dicocokkan dengan mesin yang sedang menyala.
-    ext_synced: bool,
-    ext_asked: Option<Instant>,
-    ext_tx: std::sync::mpsc::Sender<crate::crx::Msg>,
-    ext_rx: std::sync::mpsc::Receiver<crate::crx::Msg>,
+    update: update::State,
+    extension: ext::State,
 }
 
 pub fn post(ev: Ev) {
@@ -565,7 +560,6 @@ impl App {
                 .to_vec()
         });
         let tog = [set.adblock, set.bookmark_bar, set.restore, set.live_wall, set.updates, set.side_tabs].map(|b| b as u8 as f32);
-        let (ext_tx, ext_rx) = std::sync::mpsc::channel();
         let mut app = Self {
             hwnd, edit, popup, private, set, marks,
             history: if private { vec![] } else { load(&dir, "riwayat.json").unwrap_or_default() },
@@ -631,17 +625,8 @@ impl App {
             account: None,
             photo: None,
             login: None,
-            news: None,
-            fetching: false,
-            upd: None,
-            asked: None,
-            exts: vec![],
-            ext_pop: None,
-            ext_busy: None,
-            ext_synced: false,
-            ext_asked: None,
-            ext_tx,
-            ext_rx,
+            update: update::State::new(),
+            extension: ext::State::new(),
         };
         lang::set(app.set.lang);
         app.load_dls();
@@ -763,7 +748,7 @@ impl App {
         if self.bar_hidden() {
             0
         } else {
-            self.s(88) - self.lift() + if self.set.bookmark_bar && !self.marks.is_empty() { self.s(32) } else { 0 } + if self.news.is_some() { self.s(NOTICE) } else { 0 }
+            self.s(88) - self.lift() + if self.set.bookmark_bar && !self.marks.is_empty() { self.s(32) } else { 0 } + if self.update.news.is_some() { self.s(NOTICE) } else { 0 }
         }
     }
 
@@ -895,8 +880,8 @@ impl App {
             t.loading = false;
             t.audio = false;
         }
-        self.ext_pop = None;
-        self.ext_synced = false;
+        self.extension.pop = None;
+        self.extension.synced = false;
         self.page_full = false;
         self.env = None;
         self.env_creating = true;
@@ -909,37 +894,28 @@ impl App {
 
     /// Jalankan pekerjaan pembaruan di thread lain; hasilnya datang lewat WM_UPDATE.
     fn update_job(&mut self, f: impl FnOnce() -> Option<update::Msg> + Send + 'static) {
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.upd = Some(rx);
         let hwnd = self.hwnd.0 as isize;
-        std::thread::spawn(move || {
-            if let Some(m) = f() {
-                let _ = tx.send(m);
-                let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_UPDATE, WPARAM(0), LPARAM(0)) };
-            }
-        });
+        self.update.update_job(hwnd, f);
     }
 
     /// Tanya versi baru sesaat setelah dibuka, lalu tiap enam jam.
     fn ask_update(&mut self) {
-        let due = self.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600));
         // Versi Store diperbarui oleh Microsoft Store.
-        if self.private || !self.set.updates || !due || self.fetching || crate::store::package().is_some() {
+        if !self.update.ask(self.private, self.set.updates) {
             return;
         }
-        self.asked = Some(Instant::now());
         if let Some((api, trusted)) = update::source() {
             self.update_job(move || update::check(&api, &trusted).map(update::Msg::News));
         }
     }
 
     fn upgrade(&mut self) {
-        let (Some(n), false) = (self.news.clone(), self.fetching) else { return };
+        let (Some(n), false) = (self.update.news.clone(), self.update.fetching) else { return };
         if self.dl_running() {
             self.modals.push(Modal::Msg(tr("Tunggu unduhan selesai dulu, lalu coba lagi.").into()));
             return;
         }
-        self.fetching = true;
+        self.update.fetching = true;
         let dir = std::env::temp_dir().join("Madify-Update");
         self.update_job(move || {
             Some(match update::fetch(&n, &dir) {
@@ -950,13 +926,13 @@ impl App {
     }
 
     fn update_msg(&mut self) {
-        let Some(m) = self.upd.as_ref().and_then(|r| r.try_recv().ok()) else { return };
+        let Some(m) = self.update.take_message() else { return };
         let fail = |e: String| Modal::Msg(format!("{}\n\n{e}", tr("Pembaruan gagal. Coba lagi nanti.")));
         match m {
-            update::Msg::News(n) => self.news = Some(n),
+            update::Msg::News(n) => self.update.news = Some(n),
             update::Msg::Ready(setup) => {
                 // Installer menunggu Madify tertutup, mengganti exe ini, lalu membukanya lagi.
-                self.fetching = false;
+                self.update.fetching = false;
                 let r = std::env::current_exe().and_then(|e| std::process::Command::new(setup).arg("--update").arg(e).spawn());
                 match r {
                     Ok(_) => self.handle(Ev::ForceQuit),
@@ -964,7 +940,7 @@ impl App {
                 }
             }
             update::Msg::Failed(e) => {
-                self.fetching = false;
+                self.update.fetching = false;
                 self.modals.push(fail(e));
             }
         }
@@ -1214,8 +1190,8 @@ impl App {
             Ev::ViewReady(id, r) => self.view_ready(id, r),
             Ev::EngineDied => {
                 if self.env.take().is_some() {
-                    self.ext_pop = None;
-                    self.ext_synced = false;
+                    self.extension.pop = None;
+                    self.extension.synced = false;
                     for t in &mut self.tabs {
                         t.view = None;
                         t.creating = false;
@@ -1324,7 +1300,7 @@ impl App {
                 let burn = self.index(id).and_then(|i| self.tabs[i].burn);
                 self.open_with(&u, burn);
             }
-            Ev::CloseTab(engine::POP_ID) => self.ext_pop = None,
+            Ev::CloseTab(engine::POP_ID) => self.extension.pop = None,
             Ev::CloseTab(id) => {
                 if let Some(i) = self.index(id) {
                     self.close(i, false);
@@ -1739,7 +1715,7 @@ impl App {
                 t.shown = false;
                 t.view = Some(v);
                 // Ekstensi disiapkan sebelum halaman pertama dimuat.
-                if normal && !std::mem::replace(&mut self.ext_synced, true) {
+                if normal && !std::mem::replace(&mut self.extension.synced, true) {
                     self.sync_exts();
                 }
                 let t = &mut self.tabs[i];
@@ -1935,25 +1911,26 @@ impl App {
         for (i, t) in self.tabs.iter_mut().enumerate() {
             let idle = t.seen.elapsed();
             let view = (t.view.is_some(), t.view.as_ref().is_some_and(|v| v.suspended));
-            match policy.act(t, view, i == self.active, idle) {
-                Some(0) => t.seen = Instant::now(),
-                Some(1) => {
+            for action in policy.act(t, view, i == self.active, idle) {
+                match action {
+                SleepAction::ResetAge => t.seen = Instant::now(),
+                SleepAction::Suspend => {
                     if let Some(v) = &mut t.view {
                         v.suspend();
                     }
                     changed = true;
                 }
-                Some(2) => {
+                SleepAction::DropView => {
                     // Tab tidur yang melewati batas dilepas total dari memori.
                     t.view = None;
                     t.back = false;
                     t.fwd = false;
                     changed = true;
                 }
-                _ => {}
+                }
             }
         }
-        if self.minimized || self.intro.is_none() && self.tabs[self.active].page != Page::Home {
+        if !keep_wallpaper(self.minimized, self.intro.is_some(), self.tabs[self.active].page) {
             self.wall = None; // bitmap wallpaper hanya disimpan selama home page dipakai
         }
         if self.minimized || self.intro.is_none() && self.tabs[self.active].page != Page::Settings {
@@ -2238,7 +2215,7 @@ impl App {
             Hit::Set(key, v) => self.set_option(key, v),
             Hit::Downloads => self.open_page(Page::Downloads),
             Hit::Upgrade => self.upgrade(),
-            Hit::NoNews => self.news = None,
+            Hit::NoNews => self.update.news = None,
             Hit::PickDns => self.handle(Ev::Section(7)),
             Hit::Dl(i, what) => self.dl_act(i, what),
             Hit::Ext(i, what) => self.ext_act(i, what),
@@ -2393,7 +2370,6 @@ mod tests {
 
     /// App kosong untuk pengujian logika murni: tanpa jendela, tanpa mesin.
     pub(super) fn app() -> App {
-        let (ext_tx, ext_rx) = std::sync::mpsc::channel();
         App {
             hwnd: HWND::default(), edit: HWND::default(), popup: HWND::default(), menu: HWND::default(),
             dir: std::env::temp_dir(), private: true, set: Settings::default(), marks: vec![], history: vec![],
@@ -2407,8 +2383,7 @@ mod tests {
             tog: [0.0; 6], side_scroll: 0, offer_w: 0, side_seen: 0, place: None, is_default: false, spin: 0.0,
             anim_ms: 0, section: 0, scroll_max: 0, thumbs: vec![], own_thumb: None, doused: None, lava: 0,
             peek: false, timers: (false, false), dls: dl::Dls::new(), intro: None, account: None, photo: None,
-            login: None, news: None, fetching: false, upd: None, asked: None, exts: vec![], ext_pop: None,
-            ext_busy: None, ext_synced: false, ext_asked: None, ext_tx, ext_rx,
+            login: None, update: update::State::new(), extension: ext::State::new(),
         }
     }
 
@@ -2473,9 +2448,16 @@ mod tests {
         a.sync_dls();
         assert_eq!(a.tabs[0].downloads, 0);
         assert_eq!(a.tabs[1].downloads, 0);
-        // Tab dengan unduhan berjalan tidak boleh ditidurkan.
-        a.tabs[0].downloads = 1;
-        assert!(!a.tabs[0].can_sleep() || a.tabs[0].view.is_none());
+        assert_eq!(a.dl_count(a.tabs[0].id), 0);
+        a.dls.items.push(dl::Dl {
+            op: None, tab: a.tabs[0].id, keep: false, path: PathBuf::new(), host: String::new(),
+            got: 0, total: 0, state: dl::State::Run, why: "", marks: VecDeque::new(), speed: 0.0,
+            active: Duration::ZERO, last: Instant::now(),
+        });
+        a.sync_dls();
+        assert_eq!(a.tabs[0].downloads, 1);
+        assert!(!a.tabs[0].can_sleep());
+        assert_eq!(a.tabs[1].downloads, 0);
     }
 
     /// B6: "Tutup tab lain" menumpuk tab yang ditutup supaya yang paling kanan dibuka lebih dulu,
@@ -2540,19 +2522,22 @@ mod tests {
         a.tabs[0].page = Page::Home;
         // Intro masih tampil, tab Home: wallpaper harus bertahan.
         a.intro_start();
-        assert!(!(a.minimized || a.intro.is_none() && a.tabs[a.active].page != Page::Home));
+        assert!(keep_wallpaper(a.minimized, a.intro.is_some(), a.tabs[a.active].page));
         a.intro = None;
         // Tanpa intro dan tab Home: bertahan.
-        assert!(!(a.minimized || a.intro.is_none() && a.tabs[a.active].page != Page::Home));
+        assert!(keep_wallpaper(a.minimized, a.intro.is_some(), a.tabs[a.active].page));
         // Tanpa intro dan tab Web: dihapus.
         a.tabs[0].page = Page::Web;
-        assert!(a.minimized || a.intro.is_none() && a.tabs[a.active].page != Page::Home);
-        // Tab Settings: thumbnail dipertahankan (dipakai halaman pengaturan).
-        a.tabs[0].page = Page::Settings;
-        assert!(!(a.minimized || a.intro.is_none() && a.tabs[a.active].page != Page::Settings));
-        // Tab lain (Settings) tidak memengaruhi: tab Home tetap mempertahankan wallpaper.
-        a.tabs[0].page = Page::Home;
-        assert!(!(a.minimized || a.intro.is_none() && a.tabs[a.active].page != Page::Home));
+        assert!(!keep_wallpaper(a.minimized, a.intro.is_some(), a.tabs[a.active].page));
+        assert!(!keep_wallpaper(false, false, Page::Settings));
+    }
+
+    #[test]
+    fn wallpaper_keputusan_mencakup_minimized_intro_dan_page() {
+        assert!(keep_wallpaper(false, true, Page::Web));
+        assert!(keep_wallpaper(false, false, Page::Home));
+        assert!(!keep_wallpaper(false, false, Page::Web));
+        assert!(!keep_wallpaper(true, true, Page::Home));
     }
 
     /// B8: menggeser tab tidak boleh mengubah tab aktif ke tab yang salah.
@@ -2598,18 +2583,18 @@ mod tests {
         let asleep = (true, true);
         // Tab aktif sedang tampil: reset umur, tidak tidur.
         t.shown = true;
-        assert_eq!(p.act(&t, awake, true, d(31_000)), Some(0));
+        assert_eq!(p.act(&t, awake, true, d(31_000)), vec![SleepAction::ResetAge]);
         // Tab lain yang baru dibuka: belum diputuskan.
         t.shown = false;
-        assert_eq!(p.act(&t, awake, false, d(5_000)), None);
+        assert_eq!(p.act(&t, awake, false, d(5_000)), Vec::<SleepAction>::new());
         // Tab lain yang lewat batas: ditidurkan.
-        assert_eq!(p.act(&t, awake, false, d(30_000)), Some(1));
+        assert_eq!(p.act(&t, awake, false, d(30_000)), vec![SleepAction::Suspend]);
         // Sudah tidur: tidak ditidurkan dua kali; tanpa `discard_min` view tidak dilepas.
-        assert_eq!(p.act(&t, asleep, false, d(30_000)), None);
+        assert_eq!(p.act(&t, asleep, false, d(30_000)), Vec::<SleepAction>::new());
         // `discard_min` 0 = view tidak pernah dilepas walau lama.
-        assert_eq!(p.act(&t, asleep, false, d(9_999_999)), None);
+        assert_eq!(p.act(&t, asleep, false, d(9_999_999)), Vec::<SleepAction>::new());
         // Tab tanpa view dilewati (tidak ditidurkan, tidak direset).
-        assert_eq!(p.act(&t, (false, false), false, d(30_000)), None);
+        assert_eq!(p.act(&t, (false, false), false, d(30_000)), Vec::<SleepAction>::new());
     }
 
     /// Tab bersuara, mengunduh, atau memuat tidak ditidurkan; yang menampilkan foto/
@@ -2629,12 +2614,12 @@ mod tests {
         ] {
             let mut x = tab(2, "https://b.test/");
             ubah(&mut x);
-            assert_eq!(p.act(&x, (true, false), false, d(60_000)), Some(0), "{nama}");
+            assert_eq!(p.act(&x, (true, false), false, d(60_000)), vec![SleepAction::ResetAge], "{nama}");
             assert!(x.can_sleep() == false, "{nama}");
         }
         // Tab yang sedang ditampilkan punya status sama, tapi tab lain yang sudah tua ditidurkan.
         t.seen = Instant::now();
-        assert_eq!(p.act(&t, (true, false), false, d(30_000)), Some(1));
+        assert_eq!(p.act(&t, (true, false), false, d(30_000)), vec![SleepAction::Suspend]);
     }
 
     /// Batas memori terlampaui: jadwal tidur dipendekkan ke 5 detik.
@@ -2645,13 +2630,13 @@ mod tests {
         let d = |s| Duration::from_millis(s);
         let awake = (true, false);
         // Di bawah batas: 30 detik belum tidur.
-        assert_eq!(SleepPolicy::new(&set, 400).act(&t, awake, false, d(10_000)), None);
+        assert_eq!(SleepPolicy::new(&set, 400).act(&t, awake, false, d(10_000)), Vec::<SleepAction>::new());
         // Di atas batas: 5 detik sudah tidur.
-        assert_eq!(SleepPolicy::new(&set, 900).act(&t, awake, false, d(5_000)), Some(1));
-        assert_eq!(SleepPolicy::new(&set, 900).act(&t, awake, false, d(4_999)), None);
+        assert_eq!(SleepPolicy::new(&set, 900).act(&t, awake, false, d(5_000)), vec![SleepAction::Suspend]);
+        assert_eq!(SleepPolicy::new(&set, 900).act(&t, awake, false, d(4_999)), Vec::<SleepAction>::new());
         // `mem_limit` 0 = tanpa batas.
         let set0 = Settings { mem_limit: 0, ..set.clone() };
-        assert_eq!(SleepPolicy::new(&set0, 10_000).act(&t, awake, false, d(10_000)), None);
+        assert_eq!(SleepPolicy::new(&set0, 10_000).act(&t, awake, false, d(10_000)), Vec::<SleepAction>::new());
     }
 
     /// Tab yang sudah tidur dan lewat `discard_min` dilepas view-nya, kecuali tab aktif.
@@ -2664,13 +2649,13 @@ mod tests {
         let asleep = (true, true);
         let awake = (true, false);
         // Lewat 1 menit dan sudah tidur: dilepas.
-        assert_eq!(p.act(&t, asleep, false, d(60_000)), Some(2));
+        assert_eq!(p.act(&t, asleep, false, d(60_000)), vec![SleepAction::DropView]);
         // Tab aktif tidak pernah dilepas view-nya.
-        assert_eq!(p.act(&t, asleep, true, d(60_000)), None);
+        assert_eq!(p.act(&t, asleep, true, d(60_000)), Vec::<SleepAction>::new());
         // Belum cukup lama: tidak dilepas (masih ditidurkan dulu).
-        assert_eq!(p.act(&t, asleep, false, d(59_000)), None);
+        assert_eq!(p.act(&t, asleep, false, d(59_000)), Vec::<SleepAction>::new());
         // Belum tidur: ditidurkan dulu, belum dilepas.
-        assert_eq!(p.act(&t, awake, false, d(60_000)), Some(1));
+        assert_eq!(p.act(&t, awake, false, d(60_000)), vec![SleepAction::Suspend, SleepAction::DropView]);
     }
 
     /// Tab Bara: yang waktunya habis ditutup, yang masih mengunduh menunggu, yang belum habis belum.
