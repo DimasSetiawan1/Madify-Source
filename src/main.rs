@@ -6,10 +6,13 @@ mod crx;
 mod engine;
 mod gfx;
 mod google;
+mod icon;
+mod inspeksi;
 mod lang;
 mod scene;
 mod shell;
 mod store;
+mod translate;
 mod update;
 
 use app::{dispatch, drain, key_to_cmd, App, Ev, APP, MAIN, SETTING_TEXT, WM_DRAIN};
@@ -18,7 +21,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -40,14 +43,19 @@ const COPY_ID: usize = 0x4d414459;
 fn main() {
     let mut private = false;
     let mut url = None;
+    let mut profile: Option<String> = None;
     for a in std::env::args().skip(1) {
         if a == "--private" {
             private = true;
+        } else if let Some(p) = a.strip_prefix("--profile=") {
+            if !p.is_empty() {
+                profile = Some(p.to_string());
+            }
         } else if !a.starts_with("--") {
             url = Some(a);
         }
     }
-    let dir = store::data_dir();
+    let dir = store::data_dir_for(profile.as_deref());
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         if let Err(e) = std::fs::create_dir_all(&dir) {
@@ -117,6 +125,10 @@ pub unsafe fn frame_mode(hwnd: HWND, dark: bool, bar: u32) {
     let (on, cap) = (BOOL::from(dark), gfx::cr(bar));
     let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as *const _, 4);
     let _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &cap as *const _ as *const _, 4);
+    // Tampilan bezelless: hilangkan garis border jendela (DWMWA_COLOR_NONE).
+    // Bingkai resize tetap ada tapi tak terlihat, jadi window bisa tetap diubah ukurannya.
+    let none: u32 = 0xFFFF_FFFE;
+    let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &none as *const _ as *const _, 4);
 }
 
 unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -> windows::core::Result<()> {
@@ -209,6 +221,12 @@ unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {
         return true;
     }
     if m.hwnd == edit {
+        // Ctrl+A: pilih semua teks di kotak alamat. EDIT bawaan Win32 tidak
+        // melakukannya sendiri, jadi kita kirim EM_SETSEL(0, -1) manual.
+        if VIRTUAL_KEY(vk) == VK_A && GetKeyState(VK_CONTROL.0 as i32) < 0 {
+            SendMessageW(edit, 0x00B1 /* EM_SETSEL */, Some(WPARAM(0)), Some(LPARAM(-1)));
+            return true;
+        }
         let ev = match VIRTUAL_KEY(vk) {
             VK_RETURN => Ev::UrlEnter,
             VK_ESCAPE => Ev::UrlEsc,
@@ -261,6 +279,8 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         app::WM_SCENE => dispatch(Ev::SceneReady),
         app::WM_LOGIN => dispatch(Ev::LoginDone),
         app::WM_EXT => dispatch(Ev::ExtMsg),
+        app::WM_TRANSLATE => dispatch(Ev::TrMsg),
+        app::WM_SYNC => dispatch(Ev::SyncDone),
         app::WM_UPDATE => dispatch(Ev::Update),
         WM_KEYDOWN => dispatch(Ev::Key(wp.0 as u16)),
         WM_PAINT => {
@@ -276,16 +296,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let _ = EndPaint(hwnd, &ps);
         }
         WM_ERASEBKGND => return LRESULT(1),
-        WM_CTLCOLOREDIT => {
-            let (fg, bg, brush) = app::EDIT_COLORS.get();
-            if brush.is_invalid() {
-                return DefWindowProcW(hwnd, msg, wp, lp);
-            }
-            let dc = HDC(wp.0 as _);
-            SetTextColor(dc, fg);
-            SetBkColor(dc, bg);
-            return LRESULT(brush.0 as isize);
-        }
+        WM_CTLCOLOREDIT => return edit_colors(hwnd, msg, wp, lp),
         WM_COMMAND if lp.0 != 0 => match (wp.0 >> 16) as u32 {
             EN_CHANGE if !SETTING_TEXT.get() => dispatch(Ev::UrlTyped),
             EN_KILLFOCUS => dispatch(Ev::UrlBlur),
@@ -298,6 +309,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             2 => Ev::Anim,
             3 => Ev::DlTick,
             4 => Ev::Peek,
+            5 => Ev::SideTick,
             _ => Ev::Tick,
         }),
         WM_SETTINGCHANGE => dispatch(Ev::Theme),
@@ -363,6 +375,11 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_MOUSELEAVE => dispatch(Ev::MouseLeave),
         WM_MOUSEWHEEL => dispatch(Ev::Wheel((wp.0 >> 16) as i16 as i32)),
+        // Windows mengabari jendela induk saat tombol mouse ditekan di atas halaman web.
+        WM_PARENTNOTIFY if wp.0 & 0xffff == WM_XBUTTONDOWN as usize && (wp.0 >> 16) & 1 != 0 => {
+            let (x, y) = xy(lp);
+            dispatch(Ev::WebBack(x, y));
+        }
         WM_XBUTTONUP => {
             dispatch(Ev::Cmd(if (wp.0 >> 16) & 1 != 0 { app::Cmd::Back } else { app::Cmd::Forward }));
             return LRESULT(1);
@@ -424,6 +441,18 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 }
 
 /// Jendela menu dan dialog buatan sendiri.
+/// Kotak isian memakai warna tema Madify, di jendela utama maupun di dialog.
+unsafe fn edit_colors(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let (fg, bg, brush) = app::EDIT_COLORS.get();
+    if brush.is_invalid() {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    let dc = HDC(wp.0 as _);
+    SetTextColor(dc, fg);
+    SetBkColor(dc, bg);
+    LRESULT(brush.0 as isize)
+}
+
 unsafe extern "system" fn menu_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
@@ -439,6 +468,7 @@ unsafe extern "system" fn menu_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let _ = EndPaint(hwnd, &ps);
         }
         WM_ERASEBKGND => return LRESULT(1),
+        WM_CTLCOLOREDIT => return edit_colors(hwnd, msg, wp, lp),
         WM_MOUSEMOVE => {
             let (x, y) = xy(lp);
             dispatch(Ev::PopMove(x, y));
@@ -479,6 +509,64 @@ pub fn pick_image(owner: HWND) -> Option<PathBuf> {
     let mut buf = [0u16; 1024];
     let title = HSTRING::from(lang::tr("Pilih wallpaper"));
     let filter: Vec<u16> = "JPG, PNG, BMP\0*.jpg;*.jpeg;*.png;*.bmp\0\0".encode_utf16().collect();
+    let mut o = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(buf.as_mut_ptr()),
+        nMaxFile: buf.len() as u32,
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        Flags: OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY,
+        ..Default::default()
+    };
+    if !unsafe { GetOpenFileNameW(&mut o) }.as_bool() {
+        return None;
+    }
+    let n = buf.iter().position(|c| *c == 0)?;
+    Some(String::from_utf16_lossy(&buf[..n]).into())
+}
+
+/// Dialog berkas bookmark HTML, untuk dibuka atau disimpan.
+fn marks_dialog(owner: HWND, title: &str, save: bool) -> Option<PathBuf> {
+    let mut buf = [0u16; 1024];
+    if save {
+        for (d, c) in buf.iter_mut().zip("bookmarks.html".encode_utf16()) {
+            *d = c;
+        }
+    }
+    let title = HSTRING::from(title);
+    let filter: Vec<u16> = "HTML\0*.html;*.htm\0\0".encode_utf16().collect();
+    let mut o = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(buf.as_mut_ptr()),
+        nMaxFile: buf.len() as u32,
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        lpstrDefExt: w!("html"),
+        Flags: OFN_NOCHANGEDIR | OFN_HIDEREADONLY | if save { OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST } else { OFN_FILEMUSTEXIST },
+        ..Default::default()
+    };
+    if !unsafe { if save { GetSaveFileNameW(&mut o) } else { GetOpenFileNameW(&mut o) } }.as_bool() {
+        return None;
+    }
+    let n = buf.iter().position(|c| *c == 0)?;
+    Some(String::from_utf16_lossy(&buf[..n]).into())
+}
+
+pub fn pick_marks(owner: HWND) -> Option<PathBuf> {
+    marks_dialog(owner, lang::tr("Impor bookmark"), false)
+}
+
+pub fn save_marks_as(owner: HWND) -> Option<PathBuf> {
+    marks_dialog(owner, lang::tr("Ekspor bookmark"), true)
+}
+
+/// Dialog pilih berkas ekstensi `.crx` untuk dipasang manual.
+pub fn pick_crx(owner: HWND) -> Option<PathBuf> {
+    let mut buf = [0u16; 1024];
+    let title = HSTRING::from(lang::tr("Pilih berkas ekstensi (.crx)"));
+    let filter: Vec<u16> = "Ekstensi Chrome (.crx)\0*.crx\0\0".encode_utf16().collect();
     let mut o = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: owner,

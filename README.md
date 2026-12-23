@@ -36,13 +36,14 @@ cargo build --release -p madify
 | `src/` | The browser: window, tabs, UI drawing, settings, home page, extensions |
 | `src/engine.rs` | WebView2 integration (the Chromium web engine) |
 | `src/crx.rs`, `src/ext.rs` | Chrome Web Store extensions (CRX3 download and management) |
-| `src/google.rs` | Optional Google sign-in (OAuth) |
+| `src/translate.rs` | Page translator and quick translate, contributed by [PhamTriHien](https://github.com/PhamTriHien) |
+| `src/google.rs`, `src/sync.rs` | Optional Google sign-in (OAuth) and sync |
 | `setup/` | The installer and uninstaller (one self-drawn exe) |
-| `assets/` | Icon, logo, and `lang.txt` (the four-language string table) |
+| `assets/` | Icon, logo, and `lang.txt` (the five-language string table) |
 | `store/` | Microsoft Store packaging |
 | `build.ps1` | Builds the browser and the installer into `dist\` |
 
-Interface strings are keyed in Indonesian in the code and translated in `assets/lang.txt` as `id|en|es|zh`. The tests check that every key is present in all four languages.
+Interface strings are keyed in Indonesian in the code and translated in `assets/lang.txt` as `id|en|es|zh|ar`. The tests check that every key is present in all five languages.
 
 ## Contributing
 

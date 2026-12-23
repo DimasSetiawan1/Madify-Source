@@ -27,6 +27,14 @@ pub struct Dl {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Saved { path: PathBuf, host: String, size: i64 }
 
+/// Jeda sesudah byte terakhir sebelum berkas yang utuh dianggap selesai.
+const SETTLE: Duration = Duration::from_secs(2);
+
+/// Berkas di letak akhirnya sudah berukuran penuh. Selama diunduh, isinya ada di berkas sementara.
+fn complete(path: &std::path::Path, total: i64) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() as i64 == total)
+}
+
 /// Byte per detik dari jejak (waktu, byte). Saat data berhenti datang, angkanya ikut turun.
 fn rate(m: &VecDeque<(Instant, i64)>, now: Instant) -> f64 {
     let (Some(a), Some(b)) = (m.front(), m.back()) else { return 0.0 };
@@ -63,8 +71,9 @@ impl Dl {
     fn part(&self) -> f32 {
         if self.state == State::Done { 1.0 } else if self.total > 0 { (self.got as f32 / self.total as f32).clamp(0.0, 1.0) } else { 0.0 }
     }
-    fn poll(&mut self) {
-        let Some(op) = &self.op else { return };
+    /// `true`: mesin sudah selesai dengan unduhan ini, tidak perlu ditanya lagi.
+    fn poll(&mut self) -> bool {
+        let Some(op) = &self.op else { return true };
         let now = Instant::now();
         let r = engine::dl_read(op);
         if !r.path.as_os_str().is_empty() {
@@ -78,11 +87,16 @@ impl Dl {
         while self.marks.len() > 2 && now.duration_since(self.marks[0].0) > Duration::from_secs(3) {
             self.marks.pop_front();
         }
-        if self.state == State::Run {
+        // Waktu pemeriksaan antivirus sesudah byte terakhir tidak ikut dihitung.
+        if self.state == State::Run && !self.whole() {
             self.active += now.duration_since(self.last);
         }
         self.last = now;
+        let ended = matches!(r.end, Some(engine::DlEnd::Done));
         let state = match r.end {
+            // Semua byte sudah diterima dan berkasnya sudah bernama asli, tetapi mesin masih menunggu
+            // antivirus, kadang bermenit-menit. Berkasnya sudah utuh, jadi unduhannya dianggap selesai.
+            None if self.whole() && self.marks.back().is_none_or(|m| now.duration_since(m.0) > SETTLE) && complete(&self.path, self.total) => State::Done,
             None => State::Run,
             Some(engine::DlEnd::Done) => State::Done,
             Some(engine::DlEnd::Paused) => State::Paused,
@@ -96,10 +110,16 @@ impl Dl {
         }
         self.state = state;
         self.speed = if state == State::Run { rate(&self.marks, now) } else { 0.0 };
+        ended
+    }
+    /// Semua byte sudah diterima.
+    fn whole(&self) -> bool {
+        self.total > 0 && self.got >= self.total
     }
     fn info(&self) -> String {
         let (got, total, speed) = (size(self.got as f64), size(self.total as f64), size(self.speed));
         match self.state {
+            State::Run if self.whole() => trf("Memeriksa berkas…  ·  {}", &[&got]),
             State::Run if self.total > 0 && self.speed > 0.0 => {
                 trf("{} dari {}  ·  {}/dtk  ·  sisa {}", &[&got, &total, &speed, &left((self.total - self.got) as f64 / self.speed)])
             }
@@ -153,15 +173,15 @@ impl App {
 
     /// Perbarui semua unduhan yang belum selesai.
     pub(super) fn dl_poll(&mut self) {
-        let mut done = false;
+        let mut changed = false;
         for d in self.dls.iter_mut().filter(|d| d.op.is_some()) {
-            d.poll();
-            if d.state == State::Done {
+            let was = d.state == State::Done;
+            if d.poll() {
                 d.op = None;
-                done = true;
             }
+            changed |= was != (d.state == State::Done);
         }
-        if done {
+        if changed {
             self.save_dls();
         }
     }
@@ -323,6 +343,15 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn berkas_utuh() {
+        let f = std::env::temp_dir().join(format!("madify-uji-{}", std::process::id()));
+        std::fs::write(&f, [0; 5]).unwrap();
+        assert!(complete(&f, 5) && !complete(&f, 6));
+        std::fs::remove_file(&f).unwrap();
+        assert!(!complete(&f, 5));
+    }
 
     #[test]
     fn kecepatan_asli() {

@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 /// Nama bahasa dan kode regionalnya. Urutan ini yang disimpan di pengaturan; 0 = bawaan.
-pub const LANGS: [(&str, &str); 4] = [("English", "en-US"), ("Indonesia", "id-ID"), ("Español", "es-ES"), ("中文", "zh-CN")];
+pub const LANGS: [(&str, &str); 5] =
+    [("English", "en-US"), ("Indonesia", "id-ID"), ("Español", "es-ES"), ("中文", "zh-CN"), ("العربية", "ar-AE")];
 
 static LANG: AtomicUsize = AtomicUsize::new(0);
 
@@ -16,16 +17,21 @@ pub fn code() -> &'static str {
     LANGS[LANG.load(Ordering::Relaxed)].1
 }
 
-fn table() -> &'static HashMap<&'static str, [&'static str; 4]> {
-    static T: OnceLock<HashMap<&'static str, [&'static str; 4]>> = OnceLock::new();
+/// Bahasa yang teksnya ditulis dari kanan ke kiri. Tata letaknya tetap sama dengan bahasa lain.
+pub fn rtl() -> bool {
+    code().starts_with("ar")
+}
+
+fn table() -> &'static HashMap<&'static str, [&'static str; 5]> {
+    static T: OnceLock<HashMap<&'static str, [&'static str; 5]>> = OnceLock::new();
     T.get_or_init(|| {
         include_str!("../assets/lang.txt")
             .lines()
             .filter(|l| !l.starts_with('#'))
             .filter_map(|l| {
                 let mut p = l.split('|');
-                let (id, en, es, zh) = (p.next()?, p.next()?, p.next()?, p.next()?);
-                Some((id, [en, id, es, zh]))
+                let (id, en, es, zh, ar) = (p.next()?, p.next()?, p.next()?, p.next()?, p.next()?);
+                Some((id, [en, id, es, zh, ar]))
             })
             .collect()
     })
@@ -58,7 +64,7 @@ mod tests {
     fn kamus_lengkap() {
         for (n, l) in include_str!("../assets/lang.txt").lines().enumerate().filter(|(_, l)| !l.starts_with('#')) {
             let p: Vec<&str> = l.split('|').collect();
-            assert_eq!(p.len(), 4, "baris {}: {l}", n + 1);
+            assert_eq!(p.len(), LANGS.len(), "baris {}: {l}", n + 1);
             let holes = p[0].matches("{}").count();
             assert!(p.iter().all(|t| !t.is_empty() && t.matches("{}").count() == holes), "baris {}: {l}", n + 1);
         }

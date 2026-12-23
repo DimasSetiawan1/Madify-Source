@@ -6,6 +6,7 @@
 use crate::engine::{self, Env, View};
 use crate::gfx::*;
 use crate::google::Account;
+use crate::icon;
 use crate::lang::{self, tr, trf};
 use crate::update;
 use crate::scene;
@@ -33,6 +34,8 @@ mod ext;
 mod intro;
 #[path = "ui.rs"]
 mod ui;
+#[path = "sync.rs"]
+mod sync;
 
 thread_local! {
     pub static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -57,6 +60,10 @@ pub const WM_LOGIN: u32 = WM_APP + 3;
 pub const WM_UPDATE: u32 = WM_APP + 4;
 /// Dikirim thread ekstensi saat unduhannya selesai.
 pub const WM_EXT: u32 = WM_APP + 5;
+
+pub const WM_SYNC: u32 = WM_APP + 6;
+/// Dikirim thread penerjemah saat jawabannya siap.
+pub const WM_TRANSLATE: u32 = WM_APP + 7;
 type Painted = (String, i32, i32, Vec<u32>);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -64,7 +71,7 @@ pub enum Cmd {
     NewTab, CloseTab, Reopen, NextTab, PrevTab, TabN(usize), FocusUrl, Reload, Back, Forward, Home,
     Star, History, Bookmarks, Downloads, Settings, Memory, Private, ToggleBar, Fullscreen, Print,
     ZoomIn, ZoomOut, ZoomReset, Quit, Burn, Unfull,
-    Pip, SideTabs, Extensions, Reader,
+    Pip, SideTabs, Extensions, Reader, Translate,
 }
 
 pub enum ExtEv {
@@ -79,6 +86,8 @@ pub enum ExtEv {
     Pin(String),
     /// Nyalakan atau matikan ekstensi.
     Switch(String),
+    /// Nyalakan ulang mesin web supaya izin suara tab berlaku.
+    Restart,
     /// Minta konfirmasi sebelum menghapus ekstensi.
     Confirm(String),
     /// Jendela kecilnya ditinggalkan.
@@ -113,7 +122,25 @@ pub enum Ev {
     Recolor(u8, u8),
     RenameGroup(u8),
     Collapse(u8),
+    /// Buka submenu profil pengguna.
+    ProfileMenu,
+    /// Pindah (relaunch) ke profil bernama; "default" = Utama.
+    SwitchProfile(String),
+    /// Dialog buat profil baru.
+    NewProfile,
     DelBookmark(usize),
+    OpenMark(String),
+    /// Buka halaman Bookmark pada folder ini.
+    MarkDir(String),
+    MoveMenu(usize),
+    MoveMark(usize, String),
+    FolderNew(usize),
+    FolderRename(usize),
+    FolderOpen(String),
+    /// Keluarkan semua isi folder.
+    FolderFree(String),
+    FolderAsk(String),
+    FolderDel(String),
     DelHistory(usize),
     Wallpaper(String),
     PickedImage(PathBuf),
@@ -155,7 +182,12 @@ pub enum Ev {
     PopBlur,
     DlNew(u64, ICoreWebView2DownloadOperation),
     DlTick,
+    /// Bar tab samping perlu dilebarkan atau diciutkan.
+    SideTick,
+    /// Tombol samping mouse "kembali" ditekan di atas halaman web, pada titik ini.
+    WebBack(i32, i32),
     LoginDone,
+    SyncDone,
     Update,
     /// Isi halaman pertama sudah ada: latar kembali ke putih bawaan web.
     Dom(u64),
@@ -166,25 +198,55 @@ pub enum Ev {
     Pip(u64, bool, bool),
     /// Impor bookmark dari berkas browser lain.
     Import(PathBuf),
+    /// Pilih berkas bookmark untuk diimpor, dan simpan bookmark ke berkas.
+    ImportFile,
+    ExportMarks(PathBuf),
     Ext(ExtEv),
     ExtMsg,
+    /// Paket `.crx` dicegat dari unduhan: pasang lewat jalur ekstensi.
+    InstallCrx(String),
+    /// Buka dialog untuk memilih berkas `.crx` dari komputer.
+    LoadCrx,
+    /// Permintaan atau kabar dari skrip penerjemah di halaman, dan jawaban untuknya.
+    TrReq(u64, String),
+    TrMsg,
+    TrPage,
+    TrRestore,
+    TrQuick,
+    TrLang(String),
+    /// Berkas `.crx` sudah dipilih: baca dan pasang.
+    CrxPicked(PathBuf),
 }
 
 pub enum Modal {
     MainMenu,
     TabMenu(u64, bool),
     GroupMenu(u64),
+    ProfileMenu,
     MarkMenu(usize),
+    /// Isi folder, pilihan folder, dan pilihan folder tujuan.
+    FolderList(usize),
+    FolderMenu(usize),
+    MoveMenu(usize),
+    /// Bookmark yang tidak muat di bar, mulai dari urutan ini.
+    MoreMarks(usize),
+    AskFolder(String),
     WallMenu,
     ImportMenu,
+    ImportFile,
+    ExportMarks,
+    AskEngineRestart,
     RowMenu(usize),
     ExtMenu,
+    TranslateMenu,
     /// Menu klik-kanan satu ikon ekstensi di toolbar.
     ExtOne(usize),
     AskExt(String, crate::crx::Info),
+    AskExtRestart(String),
     AskExtGone(String),
     Meter,
     PickImage,
+    LoadCrx,
     Msg(String),
     ConfirmClose(u64),
     ConfirmQuit,
@@ -196,8 +258,8 @@ pub enum Modal {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Hit {
-    Tab(u64), TabClose(u64), TabAudio(u64), NewTab, Back, Forward, Reload, Home, Star, Menu, Omni,
-    Mark(usize), Wall, Row(usize), RowDel(usize), ClearHistory, AddMark,
+    Tab(u64), TabClose(u64), TabAudio(u64), NewTab, Back, Forward, Reload, Home, Star, Translate, Menu, Omni,
+    Mark(usize), Folder(usize), MoreMarks(usize), Wall, Row(usize), RowDel(usize), ClearHistory, AddMark,
     Close, Max, Min, Meter, Burn, Shield, Nav(usize), Set(u8, u8), Group(u8),
     Downloads, PickDns, Upgrade, NoNews, Dl(usize, u8), Ext(usize, u8), Intro(u8), Login, Logout,
 }
@@ -259,6 +321,12 @@ struct Tab {
     pinned: bool,
     /// Grup warna, 0 = tanpa grup, 1..=6 = warna.
     group: u8,
+    /// Halamannya sedang tampil dalam terjemahan, atau masih diterjemahkan.
+    translated: bool,
+    translating: bool,
+    /// Berapa detak lagi sampai sisa memori pemuatan halaman dibersihkan; 0 = tidak ada.
+    tidy: u8,
+    tidied: Option<Instant>,
 }
 
 impl Tab {
@@ -328,6 +396,10 @@ pub struct App {
     private: bool,
     set: Settings,
     marks: Vec<Bookmark>,
+    /// Folder yang sedang dibuka di halaman Bookmark; kosong untuk tingkat teratas.
+    mark_dir: String,
+    /// Bookmark yang sedang dipindah atau foldernya diganti nama lewat dialog.
+    mark_for: usize,
     history: Vec<Visit>,
     history_dirty: bool,
     saved_session: String,
@@ -340,6 +412,8 @@ pub struct App {
     next_id: u64,
     closed: Vec<(String, String)>,
     icons: HashMap<String, Rc<Image>>,
+    /// Host yang logonya sudah diminta sejak Madify dibuka.
+    icons_asked: std::collections::HashSet<String>,
     /// Byte PNG favicon terbaru per host, untuk disimpan saat situs di-bookmark.
     fav_bytes: HashMap<String, Vec<u8>>,
     /// Daftar grup tab (indeks = id grup - 1).
@@ -372,7 +446,10 @@ pub struct App {
     pop_closed: Option<(u8, Instant)>,
     anim: HashMap<Hit, f32>,
     /// Posisi sakelar 0..1: blokir iklan, bar bookmark, pulihkan tab, Kawah Hidup.
-    tog: [f32; 6],
+    tog: [f32; 10],
+    /// Kursor di atas tab samping yang ringkas, dan apakah barnya sedang dilebarkan.
+    side_hot: bool,
+    side_open: bool,
     side_scroll: i32,
     /// Lebar tombol "Pasang di Madify" di kotak alamat.
     offer_w: i32,
@@ -399,6 +476,17 @@ pub struct App {
     account: Option<Account>,
     photo: Option<Rc<Image>>,
     login: Option<intro::Login>,
+    /// Refresh token Google (untuk sync lewat Drive), dimuat terenkripsi dari akun-token.
+    refresh: Option<String>,
+    syncing: Option<std::sync::mpsc::Receiver<sync::SyncMsg>>,
+    /// Stempel waktu versi data yang terakhir kita tahu ada di Drive.
+    synced_at: u64,
+    /// Sidik jari isi berkas sync saat terakhir dorong/tarik (deteksi perubahan).
+    sync_hash: u64,
+    /// 0 diam, 1 sedang sync, 2 selesai, 3 gagal.
+    sync_state: u8,
+    /// Kapan sync berkala terakhir dijalankan. None = jalankan pada tick berikutnya.
+    last_sync: Option<Instant>,
     /// Versi baru yang ditawarkan, dan apakah installernya sedang diunduh.
     news: Option<update::News>,
     fetching: bool,
@@ -406,6 +494,10 @@ pub struct App {
     asked: Option<Instant>,
     exts: Vec<ext::Ext>,
     ext_pop: Option<ext::ExtPop>,
+    /// Ekstensi yang boleh mengambil suara tab di mesin yang sedang menyala.
+    pub(super) grab: String,
+    /// Mesin yang sedang menyala tidak menyimpan cache web ke disk.
+    pub(super) lean: bool,
     /// Ekstensi yang sedang diunduh.
     ext_busy: Option<String>,
     /// Daftar ekstensi sudah dicocokkan dengan mesin yang sedang menyala.
@@ -413,6 +505,8 @@ pub struct App {
     ext_asked: Option<Instant>,
     ext_tx: std::sync::mpsc::Sender<crate::crx::Msg>,
     ext_rx: std::sync::mpsc::Receiver<crate::crx::Msg>,
+    tr_tx: std::sync::mpsc::Sender<(u64, String)>,
+    tr_rx: std::sync::mpsc::Receiver<(u64, String)>,
 }
 
 pub fn post(ev: Ev) {
@@ -486,6 +580,7 @@ fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
             VK_HOME => Home,
             VK_D => FocusUrl,
             VK_P => Pip,
+            VK_T => Translate,
             _ => return None,
         },
         (false, false, false) => match v {
@@ -507,13 +602,16 @@ impl App {
         engine::ADBLOCK.set(set.adblock);
         let marks = load(&dir, "bookmark.json").unwrap_or_else(|| {
             [("Google", "https://www.google.com/"), ("YouTube", "https://www.youtube.com/"), ("Gmail", "https://mail.google.com/")]
-                .map(|(t, u)| Bookmark { url: u.into(), title: t.into() })
+                .map(|(t, u)| Bookmark { url: u.into(), title: t.into(), ..Default::default() })
                 .to_vec()
         });
-        let tog = [set.adblock, set.bookmark_bar, set.restore, set.live_wall, set.updates, set.side_tabs].map(|b| b as u8 as f32);
+        let tog = [set.adblock, set.bookmark_bar, set.restore, set.live_wall, set.updates, set.side_tabs, set.ram_cache, set.drive_sync, set.bar_home, set.side_slim].map(|b| b as u8 as f32);
         let (ext_tx, ext_rx) = std::sync::mpsc::channel();
+        let (tr_tx, tr_rx) = std::sync::mpsc::channel();
         let mut app = Self {
             hwnd, edit, popup, private, set, marks,
+            mark_dir: String::new(),
+            mark_for: 0,
             history: if private { vec![] } else { load(&dir, "riwayat.json").unwrap_or_default() },
             dir,
             history_dirty: false,
@@ -527,6 +625,7 @@ impl App {
             next_id: 1,
             closed: vec![],
             icons: HashMap::new(),
+            icons_asked: Default::default(),
             fav_bytes: HashMap::new(),
             groups: Vec::new(),
             modals: vec![],
@@ -557,6 +656,8 @@ impl App {
             pop_closed: None,
             anim: HashMap::new(),
             tog,
+            side_hot: false,
+            side_open: false,
             side_scroll: 0,
             offer_w: 0,
             side_seen: 0,
@@ -577,23 +678,34 @@ impl App {
             account: None,
             photo: None,
             login: None,
+            refresh: None,
+            syncing: None,
+            synced_at: 0,
+            sync_hash: 0,
+            sync_state: 0,
+            last_sync: None,
             news: None,
             fetching: false,
             upd: None,
             asked: None,
             exts: vec![],
-            ext_pop: None,
+            ext_pop: None, grab: String::new(), lean: false,
             ext_busy: None,
             ext_synced: false,
             ext_asked: None,
             ext_tx,
             ext_rx,
+            tr_tx,
+            tr_rx,
         };
         lang::set(app.set.lang);
+        engine::set_translate_cfg(&app.set.tr_lang, app.set.tr_quick);
         app.load_dls();
         app.load_exts();
         app.load_icons();
         app.load_account();
+        app.load_sync();
+        app.start_sync();
         app.mem = engine::memory_report(None);
         app.set_edit_font();
         app.apply_mode();
@@ -645,9 +757,11 @@ impl App {
             EDIT_COLORS.set((cr(self.col().text), cr(self.col().field), self.edit_brush));
             let _ = DeleteObject(old.into());
             engine::LOOK.set((self.dark, self.col().page));
+            crate::inspeksi::colors(self.dark, self.col().bar, self.col().text);
             for v in self.tabs.iter().filter_map(|t| t.view.as_ref()) {
                 v.scheme();
             }
+            self.sync_translate_cfg();
             crate::frame_mode(self.hwnd, self.dark, self.col().bar);
             let _ = SetWindowTheme(self.edit, if self.dark { w!("DarkMode_Explorer") } else { w!("Explorer") }, None);
             let _ = InvalidateRect(Some(self.edit), None, true);
@@ -700,8 +814,19 @@ impl App {
         if self.bar_hidden() {
             0
         } else {
-            self.s(88) - self.lift() + if self.set.bookmark_bar && !self.marks.is_empty() { self.s(32) } else { 0 } + if self.news.is_some() { self.s(NOTICE) } else { 0 }
+            self.s(88) - self.lift() + if self.bar_on() { self.s(32) } else { 0 } + if self.news.is_some() { self.s(NOTICE) } else { 0 }
         }
+    }
+
+    fn sync_translate_cfg(&self) {
+        engine::set_translate_cfg(&self.set.tr_lang, self.set.tr_quick);
+        for v in self.tabs.iter().filter_map(|t| t.view.as_ref()) {
+            v.translate_cfg();
+        }
+    }
+
+    fn bar_on(&self) -> bool {
+        self.set.bookmark_bar && !self.marks.is_empty() && (!self.set.bar_home || self.tabs[self.active].page == Page::Home)
     }
 
     /// Dengan tab vertikal, toolbar naik mengisi tempat bar tab.
@@ -712,8 +837,17 @@ impl App {
     fn side_w(&self, w: i32) -> i32 {
         match self.set.side_tabs && !self.bar_hidden() {
             false => 0,
-            true if w < self.s(760) => self.s(60),
+            true if self.set.side_slim || w < self.s(760) => self.s(60),
             true => self.s(224),
+        }
+    }
+
+    /// Kursor masuk atau keluar dari tab samping yang ringkas. Ditunda sebentar supaya tidak berkedip.
+    fn side_hover(&mut self, on: bool) {
+        let on = on && self.set.side_slim && self.set.side_tabs;
+        if on != self.side_hot {
+            self.side_hot = on;
+            unsafe { SetTimer(Some(self.hwnd), 5, if on { 140 } else { 260 }, None) };
         }
     }
 
@@ -753,6 +887,7 @@ impl App {
             icon: self.icons.get(host_of(url)).cloned(),
             view: None, creating: false, shown: false, err: None, loading: false, back: false, fwd: false,
             audio: false, muted: false, downloads: 0, seen: Instant::now(), pip: false, burn: None, pinned: false, group: 0,
+            translated: false, translating: false, tidy: 0, tidied: None,
         });
         self.tabs.len() - 1
     }
@@ -813,7 +948,7 @@ impl App {
             }
         } else if !self.env_creating {
             self.env_creating = true;
-            if let Err(e) = engine::create_env(&self.dir, &self.dns_url()) {
+            if let Err(e) = self.start_env() {
                 self.env_failed(&e);
             }
         }
@@ -825,6 +960,7 @@ impl App {
             self.modals.push(Modal::Msg(tr("Tunggu unduhan selesai dulu, lalu coba lagi.").into()));
             return;
         }
+        let pid = self.tabs.iter().find_map(|t| t.view.as_ref()).map_or(0, |v| v.process());
         for t in &mut self.tabs {
             t.view = None;
             t.creating = false;
@@ -837,9 +973,31 @@ impl App {
         self.page_full = false;
         self.env = None;
         self.env_creating = true;
-        if let Err(e) = engine::create_env(&self.dir, &self.dns_url()) {
+        // Setelan baru ditolak selama proses mesin yang lama masih hidup.
+        self.ext_job(move || {
+            engine::wait_exit(pid, 5000);
+            Some(crate::crx::Msg::EngineOff)
+        });
+    }
+
+    pub(super) fn engine_off(&mut self) {
+        if let Err(e) = self.start_env() {
             self.env_failed(&e);
+        } else if !self.private && (self.grab != self.want_grab() || self.lean != self.set.ram_cache) {
+            self.modals.push(Modal::Msg(tr("Setelan mesin web belum berlaku karena jendela privat masih terbuka. Tutup jendela privat, lalu buka ulang Madify.").into()));
         }
+    }
+
+    /// Nyalakan mesin web. Jendela privat dan jendela biasa berbagi satu mesin, dan WebView2 menggantung
+    /// tanpa galat bila setelannya berbeda. Jadi selama mesinnya masih hidup, izin yang lama dipakai terus.
+    fn start_env(&mut self) -> windows::core::Result<()> {
+        let used = load::<(String, bool)>(&self.dir, "setelan-mesin.json").unwrap_or_default();
+        let want = if self.private || engine::running(&self.dir) { used.clone() } else { (self.want_grab(), self.set.ram_cache) };
+        (self.grab, self.lean) = want.clone();
+        if want != used {
+            Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "setelan-mesin.json", &want);
+        }
+        engine::create_env(&self.dir, &self.dns_url(), &self.grab, self.lean)
     }
 
     // ---- pembaruan ----
@@ -1101,14 +1259,42 @@ impl App {
         }
     }
 
-    fn load_icons(&mut self) {
+    /// Muat logo bookmark yang tersimpan, lalu ambil yang belum ada atau sudah lama dari situsnya.
+    pub(super) fn load_icons(&mut self) {
         if self.private {
             return;
         }
+        self.read_icons();
+        let mut want: Vec<String> = Vec::new();
+        for b in self.marks.iter().filter(|b| b.url.starts_with("http")) {
+            let host = host_of(&b.url);
+            if icon::stale(&self.dir, host) && self.icons_asked.insert(host.to_string()) {
+                want.push(b.url.clone());
+            }
+        }
+        if want.is_empty() {
+            return;
+        }
+        let (dir, tx, hwnd) = (self.dir.clone(), self.ext_tx.clone(), self.hwnd.0 as isize);
+        let next = std::sync::Arc::new((want, std::sync::atomic::AtomicUsize::new(0)));
+        for _ in 0..next.0.len().min(3) {
+            let (dir, tx, next) = (dir.clone(), tx.clone(), next.clone());
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(1)); // halaman pertama didahulukan
+                while let Some(url) = next.0.get(next.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    if icon::fetch(&dir, url) && tx.send(crate::crx::Msg::Icon(host_of(url).to_string())).is_ok() {
+                        let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_EXT, WPARAM(0), LPARAM(0)) };
+                    }
+                }
+            });
+        }
+    }
+
+    pub(super) fn read_icons(&mut self) {
         let hosts: std::collections::HashSet<String> = self.marks.iter().map(|b| host_of(&b.url).to_string()).collect();
         for h in hosts {
             if !self.icons.contains_key(&h) {
-                if let Some(img) = Image::from_file(&store::icon_file(&self.dir, &h)) {
+                if let Some(img) = std::fs::read(store::icon_file(&self.dir, &h)).ok().and_then(|b| Image::from_bytes(&b)) {
                     self.icons.insert(h, Rc::new(img));
                 }
             }
@@ -1158,6 +1344,8 @@ impl App {
                         t.loading = false;
                         t.downloads = 0;
                         t.audio = false;
+                        t.translated = false;
+                        t.translating = false;
                     }
                     self.page_full = false;
                     let again = self.last_death.is_some_and(|d| d.elapsed() < Duration::from_secs(20));
@@ -1186,6 +1374,11 @@ impl App {
                     if host_of(&url) != host_of(&self.tabs[i].url) {
                         self.tabs[i].icon = self.icons.get(host_of(&url)).cloned();
                     }
+                    // Situs seperti YouTube berpindah halaman tanpa memuat ulang.
+                    let t = &mut self.tabs[i];
+                    if !new_doc && t.tidy == 0 && url != t.url && t.tidied.is_none_or(|a| a.elapsed() > Duration::from_secs(60)) {
+                        t.tidy = 3;
+                    }
                     self.tabs[i].url = url;
                     if !new_doc {
                         self.visit(i);
@@ -1205,6 +1398,7 @@ impl App {
                     self.tabs[i].loading = false;
                     self.tabs[i].err = if ok { None } else { engine::why_failed(code) };
                     if ok {
+                        self.tabs[i].tidy = 2;
                         self.visit(i);
                     }
                 }
@@ -1219,15 +1413,21 @@ impl App {
                 if let Some(i) = self.index(id) {
                     let host = host_of(&self.tabs[i].url).to_string();
                     let img = img.map(Rc::new);
+                    let marked = self.marks.iter().any(|b| host_of(&b.url) == host);
+                    // Logo bookmark yang lebih tajam tidak ditimpa versi kecil dari halaman.
+                    let sharper = marked && matches!((self.icons.get(&host), &img), (Some(a), Some(b)) if a.size().0 > b.size().0);
                     if let Some(m) = &img {
                         if self.icons.len() > 200 {
-                            self.icons.clear();
+                            let marks = &self.marks;
+                            self.icons.retain(|h, _| marks.iter().any(|b| host_of(&b.url) == h));
                         }
-                        self.icons.insert(host.clone(), m.clone());
+                        if !sharper {
+                            self.icons.insert(host.clone(), m.clone());
+                        }
                     }
                     // Simpan logo situs agar bookmark tetap berlogo setelah Madify dibuka ulang.
                     if !self.private && !bytes.is_empty() {
-                        if self.marks.iter().any(|b| host_of(&b.url) == host) {
+                        if marked && !sharper {
                             let _ = std::fs::write(store::icon_file(&self.dir, &host), &bytes);
                         }
                         if self.fav_bytes.len() > 60 {
@@ -1352,6 +1552,46 @@ impl App {
                 }
             }
             Ev::RenameGroup(g) => self.open_rename(g),
+            Ev::ProfileMenu => self.modals.push(Modal::ProfileMenu),
+            Ev::SwitchProfile(name) => self.switch_profile(&name),
+            Ev::NewProfile => self.open_new_profile(),
+            Ev::OpenMark(u) => self.navigate(&u),
+            Ev::MarkDir(f) => {
+                self.mark_dir = f;
+                self.scroll = 0;
+                self.open_page(Page::Bookmarks);
+            }
+            Ev::MoveMenu(i) => self.modals.push(Modal::MoveMenu(i)),
+            Ev::MoveMark(i, f) => {
+                if self.marks.get(i).is_some_and(|m| m.folder != f) {
+                    store::move_mark(&mut self.marks, i, f);
+                    self.save_marks();
+                }
+            }
+            Ev::FolderNew(i) => {
+                self.mark_for = i;
+                self.open_name(ui::FOLDER_NEW, "");
+            }
+            Ev::FolderRename(i) => {
+                if let Some(f) = self.marks.get(i).map(|m| m.folder.clone()) {
+                    self.mark_for = i;
+                    self.open_name(ui::FOLDER_NAME, &f);
+                }
+            }
+            Ev::FolderOpen(f) => {
+                // Dibatasi supaya folder besar tidak membuka ratusan tab sekaligus.
+                let l: Vec<String> = self.marks.iter().filter(|m| m.folder == f).take(20).map(|m| m.url.clone()).collect();
+                l.iter().for_each(|u| self.open_new(u));
+            }
+            Ev::FolderFree(f) => {
+                self.marks.iter_mut().filter(|m| m.folder == f).for_each(|m| m.folder.clear());
+                self.save_marks();
+            }
+            Ev::FolderAsk(f) => self.modals.push(Modal::AskFolder(f)),
+            Ev::FolderDel(f) => {
+                self.marks.retain(|m| m.folder != f);
+                self.save_marks();
+            }
             Ev::DelBookmark(i) => {
                 if i < self.marks.len() {
                     self.marks.remove(i);
@@ -1395,6 +1635,15 @@ impl App {
                 self.minimized = min;
                 self.cur().seen = Instant::now();
                 self.hide_suggest();
+                // Window diperkecil: tak ada yang terlihat, jadi segera tidurkan tab
+                // dan lepas memorinya supaya Madify ringan saat kerja di aplikasi lain.
+                // sync() dulu agar view tak terlihat (syarat TrySuspend), baru suspend.
+                if min {
+                    self.sync();
+                    self.sleep_all_now();
+                } else {
+                    self.ext_msg(); // pemasangan yang selesai selagi jendela diperkecil
+                }
             }
             Ev::Moved => {
                 self.hide_suggest();
@@ -1435,7 +1684,10 @@ impl App {
             Ev::MouseDown(x, y, b) => self.mouse_down(x, y, b),
             Ev::MouseUp(x, y) => self.mouse_up(x, y),
             Ev::MouseMove(x, y, left) => paint = self.mouse_move(x, y, left),
-            Ev::MouseLeave => paint = self.hover.take().is_some(),
+            Ev::MouseLeave => {
+                self.side_hover(false);
+                paint = self.hover.take().is_some();
+            }
             Ev::Pip(id, on, off) => {
                 if let Some(i) = self.index(id) {
                     self.tabs[i].pip = on;
@@ -1445,8 +1697,69 @@ impl App {
                 }
             }
             Ev::Import(f) => self.import(&f),
+            Ev::ImportFile => self.modals.push(Modal::ImportFile),
+            Ev::ExportMarks(f) => {
+                let m = match std::fs::write(&f, crate::shell::to_html(&self.marks)) {
+                    Ok(_) => trf("{} bookmark disimpan ke berkas.", &[&self.marks.len()]),
+                    Err(e) => format!("{}\n\n{e}", tr("Bookmark gagal disimpan ke berkas.")),
+                };
+                self.modals.push(Modal::Msg(m));
+            }
             Ev::Ext(e) => self.ext_event(e),
             Ev::ExtMsg => self.ext_msg(),
+            Ev::InstallCrx(id) => self.fetch_ext(id),
+            Ev::TrReq(id, raw) => {
+                let v = serde_json::from_str::<serde_json::Value>(&raw).unwrap_or_default();
+                if v["kind"] == "state" {
+                    if let Some(i) = self.index(id) {
+                        self.tabs[i].translated = v["on"] == true;
+                        self.tabs[i].translating = v["busy"] == true;
+                    }
+                } else {
+                    let (tx, hwnd) = (self.tr_tx.clone(), self.hwnd.0 as isize);
+                    std::thread::spawn(move || {
+                        if let Some(reply) = crate::translate::handle_req(&raw) {
+                            let _ = tx.send((id, reply));
+                            let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_TRANSLATE, WPARAM(0), LPARAM(0)) };
+                        }
+                    });
+                    paint = false;
+                }
+            }
+            Ev::TrMsg => {
+                while let Ok((id, reply)) = self.tr_rx.try_recv() {
+                    if let Some(v) = self.index(id).and_then(|i| self.tabs[i].view.as_ref()) {
+                        v.post_msg(&reply);
+                    }
+                }
+                paint = false;
+            }
+            Ev::TrPage => {
+                let t = &self.tabs[self.active];
+                match &t.view {
+                    Some(v) if t.page == Page::Web && t.url.starts_with("http") => v.translate_page(&self.set.tr_lang),
+                    _ => self.modals.push(Modal::Msg(tr("Buka halaman web dulu untuk memakai fitur ini.").into())),
+                }
+            }
+            Ev::TrRestore => {
+                if let Some(v) = self.cur().view.as_ref() {
+                    v.translate_restore();
+                }
+            }
+            Ev::TrQuick => {
+                self.set.tr_quick = !self.set.tr_quick;
+                self.save_settings();
+                self.sync_translate_cfg();
+            }
+            Ev::TrLang(code) => {
+                self.set.tr_lang = code;
+                self.save_settings();
+                self.sync_translate_cfg();
+                self.handle(Ev::TrPage);
+            }
+            Ev::LoadCrx if !self.private => self.modals.push(Modal::LoadCrx),
+            Ev::LoadCrx => {}
+            Ev::CrxPicked(path) => self.open_crx(path),
             Ev::Wheel(d) if self.over_side() => self.side_scroll -= d * self.s(74) / 120,
             Ev::Wheel(d) => self.scroll = (self.scroll - d * self.s(90) / 120).clamp(0, self.scroll_max),
             Ev::UrlTyped => {
@@ -1509,12 +1822,31 @@ impl App {
                     }
                 }
             }
+            Ev::SideTick => {
+                let _ = unsafe { KillTimer(Some(self.hwnd), 5) };
+                paint = self.side_open != self.side_hot;
+                self.side_open = self.side_hot;
+            }
+            Ev::WebBack(x, y) => {
+                // Selama tab punya riwayat, mesin web yang mundur. Bila habis, samakan dengan tombol Kembali.
+                let a = self.content;
+                let t = &self.tabs[self.active];
+                let inside = x >= a.left && x < a.right && y >= a.top && y < a.bottom;
+                if inside && t.page == Page::Web && !t.back && !t.creating {
+                    self.command(Cmd::Back);
+                }
+            }
             Ev::DlTick => {
                 self.dl_poll();
                 paint = !self.minimized;
             }
             Ev::LoginDone => self.login_done(),
+            Ev::SyncDone => self.sync_done(),
             Ev::Dom(id) => {
+                if let Some(i) = self.index(id) {
+                    self.tabs[i].translated = false;
+                    self.tabs[i].translating = false;
+                }
                 if let Some(v) = self.index(id).and_then(|i| self.tabs[i].view.as_ref()) {
                     v.paper(0xffffff);
                 }
@@ -1583,7 +1915,12 @@ impl App {
             }
             Ev::PopBlur => {
                 // Abaikan kabar basi bila menu lain sudah terbuka lagi.
-                if unsafe { GetForegroundWindow() } != self.menu {
+                // Pertanyaan tidak hilang hanya karena pengguna pindah ke aplikasi lain.
+                let fg = unsafe { GetForegroundWindow() };
+                let mut pid = 0;
+                unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
+                let away = pid != std::process::id();
+                if fg != self.menu && !(away && self.asking()) {
                     self.close_pop();
                 }
                 paint = false;
@@ -1653,6 +1990,7 @@ impl App {
         };
         match View::new(ctl, env, id) {
             Ok(mut v) => {
+                crate::inspeksi::watch(v.process());
                 v.bounds(self.content);
                 v.show(false);
                 let t = &mut self.tabs[i];
@@ -1666,6 +2004,7 @@ impl App {
                 if normal && !std::mem::replace(&mut self.ext_synced, true) {
                     self.sync_exts();
                 }
+                self.arm_scripts();
                 let t = &mut self.tabs[i];
                 if let Some(v) = &t.view {
                     v.go(&url);
@@ -1752,6 +2091,10 @@ impl App {
                     v.forward();
                 }
             }
+            Cmd::Translate => {
+                let on = self.tabs[self.active].translated;
+                self.handle(if on { Ev::TrRestore } else { Ev::TrPage });
+            }
             Cmd::Home => {
                 self.cur().page = Page::Home;
                 self.typed = false;
@@ -1760,7 +2103,7 @@ impl App {
             Cmd::Star => {
                 let t = &self.tabs[self.active];
                 if t.page == Page::Web && !self.private {
-                    let b = Bookmark { url: t.url.clone(), title: t.label().into() };
+                    let b = Bookmark { url: t.url.clone(), title: t.label().into(), ..Default::default() };
                     match self.marks.iter().position(|m| m.url == b.url) {
                         Some(i) => {
                             self.marks.remove(i);
@@ -1773,6 +2116,7 @@ impl App {
                         }
                     }
                     self.save_marks();
+                    self.load_icons();
                 }
             }
             Cmd::History => self.open_page(Page::History),
@@ -1830,9 +2174,20 @@ impl App {
         }
     }
 
+    /// Tidurkan sekarang semua tab yang boleh ditidurkan (dipakai saat window diperkecil).
+    /// Aturannya sama dengan `can_sleep`: tab tersemat, bersuara, PiP, mengunduh, atau memuat tetap jalan.
+    fn sleep_all_now(&mut self) {
+        for t in self.tabs.iter_mut().filter(|t| t.can_sleep()) {
+            if let Some(v) = &mut t.view {
+                v.suspend();
+            }
+        }
+    }
+
     /// Penghemat memori: tidurkan tab yang tidak dilihat dan tidak bersuara.
     fn tick(&mut self) -> bool {
         self.save_all();
+        self.maybe_sync();
         let mut changed = self.burn_out();
         if !self.minimized {
             let before = self.mem_total();
@@ -1857,8 +2212,21 @@ impl App {
         let over = self.set.mem_limit > 0 && total > self.set.mem_limit;
         let sleep_secs = if over { self.set.sleep_secs.min(5) } else { self.set.sleep_secs };
         let (sleep, drop_after) = (Duration::from_secs(sleep_secs), Duration::from_secs(self.set.discard_min * 60));
+        let quiet = crate::shell::idle_ms() >= 700;
+        for t in self.tabs.iter_mut().filter(|t| t.tidy > 0 && !t.loading) {
+            // Menunggu pengguna diam sejenak, karena pembersihan menjeda skrip halaman sekejap.
+            if t.tidy > 1 || !quiet {
+                t.tidy = (t.tidy - 1).max(1);
+                continue;
+            }
+            t.tidy = 0;
+            if let Some(v) = t.view.as_ref().filter(|v| !v.suspended) {
+                v.tidy();
+                t.tidied = Some(Instant::now());
+            }
+        }
         for (i, t) in self.tabs.iter_mut().enumerate() {
-            if t.shown || t.audio || t.pip || t.downloads > 0 || t.loading {
+            if t.shown || t.pinned || t.audio || t.pip || t.downloads > 0 || t.loading {
                 t.seen = Instant::now();
                 continue;
             }
@@ -1910,16 +2278,36 @@ impl App {
         p.x >= 0 && p.x < self.content.left && p.y >= self.content.top
     }
 
+    /// Ambil bookmark dari sebuah berkas, dan riwayatnya bila berkas itu milik profil browser lain.
     fn import(&mut self, file: &std::path::Path) {
-        let Some(new) = std::fs::read(file).ok().and_then(|b| crate::shell::read(&b)) else {
-            self.modals.push(Modal::Msg(tr("Bookmark di browser itu tidak bisa dibaca.").into()));
+        let (file, tmp) = (file.to_path_buf(), self.dir.join("impor-sementara"));
+        self.ext_job(move || {
+            let marks = std::fs::read(&file).ok().and_then(|b| crate::shell::read(&b));
+            let own = file.file_name().is_some_and(|n| n == "Bookmarks");
+            let visits = if own { crate::shell::history(&file.with_file_name("History"), &tmp) } else { vec![] };
+            Some(crate::crx::Msg::Imported(marks, visits))
+        });
+    }
+
+    pub(super) fn imported(&mut self, marks: Option<Vec<Bookmark>>, visits: Vec<Visit>) {
+        if marks.is_none() && visits.is_empty() {
+            self.modals.push(Modal::Msg(tr("Bookmark itu tidak bisa dibaca.").into()));
             return;
-        };
+        }
         let mut have: std::collections::HashSet<String> = self.marks.iter().map(|m| m.url.clone()).collect();
         let before = self.marks.len();
-        self.marks.extend(new.into_iter().filter(|b| have.insert(b.url.clone())));
+        self.marks.extend(marks.into_iter().flatten().filter(|b| have.insert(b.url.clone())));
         self.save_marks();
-        self.modals.push(Modal::Msg(trf("{} bookmark ditambahkan. Yang sudah ada tidak digandakan.", &[&(self.marks.len() - before)])));
+        self.load_icons();
+        let marks = self.marks.len() - before;
+        let mut msg = trf("{} bookmark ditambahkan. Yang sudah ada tidak digandakan.", &[&marks]);
+        if !visits.is_empty() && !self.private {
+            let n = self.history.len();
+            self.history = sync::merge_history(visits, &self.history);
+            self.history_dirty = true;
+            msg = trf("{} bookmark dan {} riwayat ditambahkan. Yang sudah ada tidak digandakan.", &[&marks, &self.history.len().saturating_sub(n)]);
+        }
+        self.modals.push(Modal::Msg(msg));
     }
 
     fn use_image(&mut self, src: PathBuf) {
@@ -1957,7 +2345,10 @@ impl App {
         let _ = unsafe { GetClientRect(self.hwnd, &mut r) };
         let top = self.chrome_h();
         let side = self.side_w(r.right);
-        let content = rect(side, top, r.right - side, (r.bottom - top).max(0));
+        // Tab samping yang melebar menggeser halaman, bukan menyempitkannya: isinya tidak disusun ulang.
+        let wide = self.set.side_slim && self.side_open && side > 0;
+        let left = if wide { self.s(224) } else { side };
+        let content = rect(left, top, r.right - side, (r.bottom - top).max(0));
         let resized = content != self.content && !self.minimized;
         if resized {
             self.content = content;
@@ -1977,7 +2368,8 @@ impl App {
         }
         let o = self.omni_rect(r.right);
         let h = self.s(19);
-        let (x, w) = (o.left + self.s(34), o.right - o.left - self.s(72) - self.offer_w);
+        let reserve = self.s(if self.tabs[active].page == Page::Web && !self.private { 102 } else { 72 });
+        let (x, w) = (o.left + self.s(34), o.right - o.left - reserve - self.offer_w);
         unsafe {
             let _ = SetWindowPos(self.edit, None, x, o.top + (o.bottom - o.top - h) / 2, w.max(0), h, SWP_NOZORDER | SWP_NOACTIVATE);
             let want = !self.bar_hidden();
@@ -2098,6 +2490,12 @@ impl App {
                 self.modals.push(Modal::TabMenu(id, m));
             }
             (2, Some(Hit::Mark(i))) => self.modals.push(Modal::MarkMenu(i)),
+            (2, Some(Hit::Folder(i))) => self.modals.push(Modal::FolderMenu(i)),
+            (2, Some(Hit::Row(i) | Hit::RowDel(i))) if self.cur().page == Page::Bookmarks => match self.mark_rows().get(i) {
+                Some(Entry::Mark(i)) => self.modals.push(Modal::MarkMenu(*i)),
+                Some(Entry::Folder(i, _)) => self.modals.push(Modal::FolderMenu(*i)),
+                _ => {}
+            },
             (2, Some(Hit::Row(i) | Hit::RowDel(i))) => self.modals.push(Modal::RowMenu(i)),
             (2, Some(Hit::Ext(i, ext::OPEN))) => self.modals.push(Modal::ExtOne(i)),
             _ => {}
@@ -2128,6 +2526,7 @@ impl App {
             Hit::Reload => self.command(Cmd::Reload),
             Hit::Home => self.command(Cmd::Home),
             Hit::Star => self.command(Cmd::Star),
+            Hit::Translate => self.modals.push(Modal::TranslateMenu),
             Hit::Menu => self.modals.push(Modal::MainMenu),
             Hit::Wall => self.modals.push(Modal::WallMenu),
             Hit::ClearHistory => self.modals.push(Modal::ConfirmClearHistory),
@@ -2169,6 +2568,8 @@ impl App {
                     self.navigate(&u);
                 }
             }
+            Hit::Folder(i) => self.modals.push(Modal::FolderList(i)),
+            Hit::MoreMarks(n) => self.modals.push(Modal::MoreMarks(n)),
             Hit::Row(i) => self.row_click(i),
             Hit::RowDel(i) => match self.cur().page {
                 Page::History => {
@@ -2178,7 +2579,11 @@ impl App {
                         self.history_dirty = true;
                     }
                 }
-                Page::Bookmarks => self.handle(Ev::DelBookmark(i)),
+                Page::Bookmarks => match self.mark_rows().get(i) {
+                    Some(Entry::Mark(i)) => self.handle(Ev::DelBookmark(*i)),
+                    Some(Entry::Folder(i, _)) => self.handle(Ev::FolderAsk(self.marks[*i].folder.clone())),
+                    _ => {}
+                },
                 _ => {}
             },
         }
@@ -2195,6 +2600,7 @@ impl App {
                 return true;
             }
         }
+        self.side_hover(x >= 0 && x < self.content.left && y >= self.content.top);
         let h = self.find(x, y);
         let changed = h != self.hover;
         self.hover = h;
@@ -2203,10 +2609,19 @@ impl App {
 
     // ---- halaman daftar ----
 
+    /// Folder yang sedang dibuka, atau kosong bila isinya sudah habis.
+    pub(super) fn open_dir(&self) -> &str {
+        if self.marks.iter().any(|m| m.folder == self.mark_dir) { &self.mark_dir } else { "" }
+    }
+
+    pub(super) fn mark_rows(&self) -> Vec<Entry> {
+        entries(&self.marks, self.open_dir())
+    }
+
     fn row_count(&self) -> usize {
         match self.tabs[self.active].page {
             Page::History => self.history.len(),
-            Page::Bookmarks => self.marks.len(),
+            Page::Bookmarks => self.mark_rows().len(),
             Page::Memory => self.mem.len(),
             _ => 0,
         }
@@ -2219,7 +2634,11 @@ impl App {
                 let v = &self.history[self.history.len() - 1 - i];
                 (v.title.clone(), v.url.clone(), when(v.time), true)
             }
-            Page::Bookmarks => (self.marks[i].title.clone(), self.marks[i].url.clone(), String::new(), true),
+            Page::Bookmarks => match self.mark_rows()[i] {
+                Entry::Up => (tr("Semua bookmark").into(), String::new(), String::new(), false),
+                Entry::Folder(i, n) => (self.marks[i].folder.clone(), String::new(), trf("{} bookmark", &[&n]), true),
+                Entry::Mark(i) => (self.marks[i].title.clone(), self.marks[i].url.clone(), String::new(), true),
+            },
             _ => (tr(&self.mem[i].0).to_string(), String::new(), format!("{:.1} MB", self.mem[i].1 as f64 / 1048576.0), false),
         }
     }
@@ -2233,9 +2652,14 @@ impl App {
                 }
             }
             Page::Bookmarks => {
-                if i < self.marks.len() {
-                    let u = self.marks[i].url.clone();
-                    self.open_new(&u);
+                match self.mark_rows().get(i) {
+                    Some(Entry::Mark(i)) => {
+                        let u = self.marks[*i].url.clone();
+                        self.open_new(&u);
+                    }
+                    Some(Entry::Folder(i, _)) => self.handle(Ev::MarkDir(self.marks[*i].folder.clone())),
+                    Some(Entry::Up) => self.handle(Ev::MarkDir(String::new())),
+                    None => {}
                 }
             }
             Page::Memory => self.entered_page(),
@@ -2285,11 +2709,30 @@ fn run_modal(m: Modal) {
                 dispatch(Ev::PickedImage(p));
             }
         }
+        Modal::ImportFile => {
+            if let Some(p) = crate::pick_marks(MAIN.get()) {
+                dispatch(Ev::Import(p));
+            }
+        }
+        Modal::ExportMarks => {
+            if let Some(p) = crate::save_marks_as(MAIN.get()) {
+                dispatch(Ev::ExportMarks(p));
+            }
+        }
+        Modal::LoadCrx => {
+            if let Some(p) = crate::pick_crx(MAIN.get()) {
+                dispatch(Ev::CrxPicked(p));
+            }
+        }
         Modal::Msg(t) => unsafe {
             MessageBoxW(Some(MAIN.get()), &HSTRING::from(t), w!("Madify"), MB_OK | MB_ICONINFORMATION);
         },
         Modal::Private => {
-            let r = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--private").spawn());
+            let r = std::env::current_exe().and_then(|e| {
+                // Jendela privat memakai pengaturan profil yang membukanya.
+                let profile = APP.with(|a| a.borrow().as_ref().map(|a| a.current_profile())).unwrap_or_default();
+                std::process::Command::new(e).arg("--private").arg(format!("--profile={profile}")).spawn()
+            });
             if let Err(e) = r {
                 run_modal(Modal::Msg(format!("{}\n\n{e}", tr("Jendela privat gagal dibuka."))));
             }
@@ -2311,6 +2754,7 @@ mod tests {
         assert_eq!(map_key(VK_T.0, true, true, false), Some(Cmd::Reopen));
         assert_eq!(map_key(VK_E.0, true, true, false), Some(Cmd::Burn));
         assert_eq!(map_key(VK_P.0, false, false, true), Some(Cmd::Pip));
+        assert_eq!(map_key(VK_T.0, false, false, true), Some(Cmd::Translate));
         assert_eq!(map_key(0x39, true, false, false), Some(Cmd::TabN(8)));
         assert_eq!(map_key(VK_T.0, false, false, false), None);
         // AltGr (Ctrl+Alt) dipakai untuk mengetik, bukan pintasan.
