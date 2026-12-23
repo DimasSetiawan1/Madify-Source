@@ -208,7 +208,7 @@ pub fn resolve(input: &str, engine: usize) -> String {
         let local = host.eq_ignore_ascii_case("localhost");
         let ip = host.parse::<std::net::Ipv4Addr>().is_ok();
         let tld_ok = host.rsplit_once('.').is_some_and(|(name, tld)| {
-            !name.is_empty() && tld.chars().count() >= 2 && tld.chars().all(|c| c.is_alphabetic() || c == '-')
+            (!name.is_empty() && tld.chars().count() >= 2 && tld.chars().all(|c| c.is_alphabetic() || c == '-'))
                 || tld.starts_with("xn--")
         });
         let chars_ok = !host.starts_with('.')
@@ -348,6 +348,23 @@ mod tests {
         assert!(!is_blocked("https://example.com/?u=https://ad.doubleclick.net/"));
         assert!(!is_blocked("https://www.youtube.com/watch?v=1"));
         assert!(!is_blocked("https://doubleclick.net@example.com/"));
+    }
+
+    #[test]
+    fn akhiran_domain_punycode() {
+        // `tld_ok`: akhiran `xn--` diterima apa pun isinya (punycode bisa berangka),
+        // akhiran biasa harus minimal dua huruf/tanda hubung.
+        assert_eq!(resolve("situs.xn--a", 0), "https://situs.xn--a");
+        assert_eq!(resolve("situs.xn--vermgensberater-ctb", 0), "https://situs.xn--vermgensberater-ctb");
+        assert_eq!(resolve("a.id", 0), "https://a.id");
+        // Satu karakter bukan akhiran yang sah → jadi pencarian.
+        assert!(resolve("situs.x", 0).starts_with("https://www.google.com/search"));
+        // Tanda hubung sah di akhiran biasa selama minimal dua karakter.
+        assert_eq!(resolve("situs.x-", 0), "https://situs.x-");
+        // Nama kosong ditolak.
+        assert!(resolve("..id", 0).starts_with("https://www.google.com/search"));
+        // Akhiran berangka hanya sah lewat punycode.
+        assert!(resolve("situs.x1", 0).starts_with("https://www.google.com/search"));
     }
 
     #[test]

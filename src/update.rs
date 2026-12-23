@@ -32,7 +32,9 @@ fn numbers(v: &str) -> Option<[u32; 3]> {
     let v = v.trim().trim_start_matches(['v', 'V']);
     let mut n = [0; 3];
     for (i, p) in v.split('.').enumerate() {
-        *n.get_mut(i)? = p.parse().ok()?;
+        // Buang akhiran pra-rilis / build ("3-beta" -> "3"); tanpa angka sama sekali -> tak terbaca.
+        let digits: String = p.chars().take_while(|c| c.is_ascii_digit()).collect();
+        *n.get_mut(i)? = digits.parse().ok()?;
     }
     Some(n)
 }

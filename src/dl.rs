@@ -9,6 +9,8 @@ enum State { Run, Paused, Done, Stopped }
 
 pub struct Dl {
     op: Option<ICoreWebView2DownloadOperation>,
+    /// Tab yang memulai unduhan ini (0 untuk entri lama yang dimuat dari disk).
+    tab: u64,
     /// Ditulis ke daftar unduhan di disk (tidak untuk jendela privat dan Tab Bara).
     keep: bool,
     path: PathBuf,
@@ -40,8 +42,8 @@ fn rate(m: &VecDeque<(Instant, i64)>, now: Instant) -> f64 {
 
 pub fn size(b: f64) -> String {
     let (v, u) = match b {
-        b if b >= 1e9 => (b / 1073741824.0, "GB"),
-        b if b >= 1e6 => (b / 1048576.0, "MB"),
+        b if b >= 1073741824.0 => (b / 1073741824.0, "GB"),
+        b if b >= 1048576.0 => (b / 1048576.0, "MB"),
         b => (b / 1024.0, "KB"),
     };
     if u == "KB" || v >= 100.0 { format!("{v:.0} {u}") } else { format!("{v:.1} {u}") }
@@ -121,7 +123,7 @@ impl App {
         }
         for d in load::<Vec<Saved>>(&self.dir, "unduhan.json").unwrap_or_default() {
             self.dls.push(Dl {
-                op: None, keep: true, path: d.path, host: d.host, got: d.size, total: d.size, state: State::Done, why: "",
+                op: None, tab: 0, keep: true, path: d.path, host: d.host, got: d.size, total: d.size, state: State::Done, why: "",
                 marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
             });
         }
@@ -140,7 +142,7 @@ impl App {
         let i = self.index(tab);
         let keep = !self.private && i.is_none_or(|i| self.tabs[i].burn.is_none());
         let mut d = Dl {
-            host: host_of(&engine::dl_url(&op)).into(), op: Some(op), keep, path: PathBuf::new(), got: 0, total: 0, state: State::Run,
+            host: host_of(&engine::dl_url(&op)).into(), op: Some(op), tab, keep, path: PathBuf::new(), got: 0, total: 0, state: State::Run,
             why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
         };
         d.poll();
@@ -151,6 +153,12 @@ impl App {
         self.dls.iter().any(|d| d.state == State::Run)
     }
 
+    /// Jumlah unduhan yang sedang berjalan untuk satu tab. Dihitung langsung dari daftar
+    /// unduhan (yang diperbarui `dl_poll`), bukan dari penghitung kejadian.
+    pub(super) fn dl_count(&self, tab: u64) -> i32 {
+        self.dls.iter().filter(|d| d.tab == tab && d.state == State::Run).count() as i32
+    }
+
     /// Perbarui semua unduhan yang belum selesai.
     pub(super) fn dl_poll(&mut self) {
         let mut done = false;
@@ -159,6 +167,10 @@ impl App {
             if d.state == State::Done {
                 d.op = None;
                 done = true;
+            } else if d.state == State::Stopped {
+                // Unduhan yang dihentikan tidak akan berubah lagi; lepas operasinya
+                // supaya tidak terus dibaca tiap tick.
+                d.op = None;
             }
         }
         if done {
@@ -342,7 +354,46 @@ mod tests {
         assert_eq!(size(512.0 * 1024.0), "512 KB");
         assert_eq!(size(12.34 * 1048576.0), "12.3 MB");
         assert_eq!(size(2.5 * 1073741824.0), "2.5 GB");
+        // Ambang batas: 1 GB = 1073741824, bukan 1e9.
+        assert_eq!(size(1073741823.0), "1024 MB");
+        assert_eq!(size(1073741824.0), "1.0 GB");
+        // Ambang MB: 1048576, bukan 1e6.
+        assert_eq!(size(1048575.0), "1024 KB");
+        assert_eq!(size(1048576.0), "1.0 MB");
         assert_eq!(left(75.0), "1 min 15 s");
         assert_eq!(left(3700.0), "1 h 1 min");
+    }
+
+    fn dl(tab: u64, state: State) -> Dl {
+        Dl {
+            op: None, tab, keep: false, path: PathBuf::new(), host: String::new(), got: 0, total: 0,
+            state, why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn hitung_unduhan_per_tab() {
+        let dls = [dl(7, State::Run), dl(7, State::Run), dl(7, State::Done), dl(7, State::Paused),
+            dl(8, State::Run), dl(0, State::Run)];
+        let mut app = super::super::tests::app();
+        app.dls = Vec::from(dls);
+        // Hanya unduhan yang benar-benar berjalan yang dihitung.
+        assert_eq!(app.dl_count(7), 2);
+        assert_eq!(app.dl_count(8), 1);
+        // Entri lama dari disk (tab 0) tidak pernah disalin ke tab mana pun.
+        assert_eq!(app.dl_count(0), 1);
+        assert_eq!(app.dl_count(99), 0);
+    }
+
+    #[test]
+    fn poll_melepas_op_yang_berhenti() {
+        // Unduhan yang berhenti (Stopped) harus melepas pegangan COM-nya,
+        // tanpa mengubah statusnya menjadi selesai.
+        let mut app = super::super::tests::app();
+        app.dls = vec![dl(3, State::Stopped)];
+        app.dl_poll();
+        assert!(matches!(app.dls[0].state, State::Stopped));
+        assert!(app.dls[0].op.is_none());
+        assert!(!app.dl_running());
     }
 }

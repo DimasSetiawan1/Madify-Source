@@ -296,6 +296,19 @@ impl View {
                     &DownloadStartingEventHandler::create(Box::new(move |_, a| {
                         let Some(a) = a else { return Ok(()) };
                         let op = a.DownloadOperation()?;
+                        // Paket ekstensi (.crx) tidak masuk ke halaman Unduhan: simpan ke folder
+                        // ekstensi lalu pasang lewat alur ekstensi biasa, seperti tombol di toko.
+                        let url = dl_url(&op);
+                        if let Some(id) = crate::crx::crx_id(&url) {
+                            let file = crate::crx::download_path(&crate::store::data_dir(), id);
+                            if let Some(d) = file.parent() {
+                                let _ = std::fs::create_dir_all(d);
+                            }
+                            let _ = a.SetResultFilePath(&HSTRING::from(file.to_string_lossy().into_owned()));
+                            a.SetHandled(true)?;
+                            post(Ev::CrxDownload(id.to_string()));
+                            return Ok(());
+                        }
                         a.SetHandled(true)?; // panel bawaan diganti halaman Unduhan
                         post(Ev::Download(id, 1));
                         post(Ev::DlNew(id, op.clone()));
@@ -722,7 +735,7 @@ P.getHighEntropyValues=function(x){return h.call(this,x).then(w)};P.toJSON=funct
 /// alamat, jadi semua rayuan itu disembunyikan agar halaman toko bersih dan identitas tetap Madify.
 const STOREFIX: &str = r#"(()=>{try{
 if(!/(^|\.)chromewebstore\.google\.com$/.test(location.hostname))return;
-const BAD=['switch to chrome','add to chrome','get chrome','choose chrome','download chrome','install chrome',"available on chrome",'to add this extension'];
+const BAD=['switch to chrome','add to chrome','get chrome','choose chrome','download chrome','install chrome',"available on chrome",'to add this extension','tambah ke chrome','beralih ke chrome','unduh chrome','pasang chrome','tersedia di chrome','dapatkan chrome'];
 const bad=s=>{s=(s||'').toLowerCase();return BAD.some(b=>s.includes(b))};
 const scrub=()=>{
   for(const d of document.querySelectorAll('[role=dialog],[role=alertdialog]')){ if(bad(d.innerText)) d.remove(); }
@@ -863,4 +876,38 @@ pub fn memory_report(env: Option<&Env>) -> Vec<(String, u64)> {
     }
     out[1..].sort_by_key(|x| std::cmp::Reverse(x.1));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C7: skrip pemblokir iklan tidak boleh punya salah ketik yang mematikan seluruh skrip
+    /// (dulu: `window.fetunction` -> semua pemblokir Spotify gagal).
+    #[test]
+    fn skrip_iklan_tetap_valid() {
+        assert!(ADCLEAN.contains("window.fetch=function(u){"));
+        assert!(!ADCLEAN.contains("fetunction"));
+        // Kurung seimbang: salah satu kurung hilang membuat skrip dibuang browser.
+        let (mut round, mut curly) = (0i32, 0i32);
+        for c in ADCLEAN.chars() {
+            match c {
+                '(' => round += 1,
+                ')' => round -= 1,
+                '{' => curly += 1,
+                '}' => curly -= 1,
+                _ => {}
+            }
+        }
+        assert_eq!((round, curly), (0, 0));
+    }
+
+    /// C8: STOREFIX harus mengenali tombol "Add to Chrome" versi Indonesia juga.
+    #[test]
+    fn storefix_mengenali_teks_indonesia() {
+        for bad in ["tambah ke chrome", "beralih ke chrome", "unduh chrome", "pasang chrome",
+            "tersedia di chrome", "dapatkan chrome"] {
+            assert!(STOREFIX.contains(bad), "STOREFIX tidak memuat {bad:?}");
+        }
+    }
 }

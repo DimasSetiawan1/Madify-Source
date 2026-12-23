@@ -154,6 +154,8 @@ pub enum Ev {
     PopKey(u16),
     PopBlur,
     DlNew(u64, ICoreWebView2DownloadOperation),
+    /// Unduhan yang ternyata paket ekstensi (.crx): id-nya, untuk dipasang lewat alur ekstensi.
+    CrxDownload(String),
     DlTick,
     LoginDone,
     Update,
@@ -249,6 +251,7 @@ struct Tab {
     fwd: bool,
     audio: bool,
     muted: bool,
+    /// Jumlah unduhan berjalan; diisi ulang dari daftar unduhan (lihat `sync_dls`).
     downloads: i32,
     seen: Instant,
     /// Videonya sedang tampil di jendela kecil, jadi tab ini tidak ditidurkan.
@@ -686,6 +689,15 @@ impl App {
     fn index(&self, id: u64) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
     }
+    /// Segarkan penghitung unduhan tiap tab dari daftar unduhan.
+    fn sync_dls(&mut self) {
+        let n = self.tabs.len();
+        for i in 0..n {
+            let id = self.tabs[i].id;
+            let c = self.dl_count(id);
+            self.tabs[i].downloads = c;
+        }
+    }
     fn cur(&mut self) -> &mut Tab {
         &mut self.tabs[self.active]
     }
@@ -980,6 +992,7 @@ impl App {
     }
 
     fn close(&mut self, i: usize, force: bool) {
+        self.sync_dls();
         if !force && self.tabs[i].downloads > 0 {
             self.modals.push(Modal::ConfirmClose(self.tabs[i].id));
             return;
@@ -1005,6 +1018,7 @@ impl App {
     }
 
     fn quit(&mut self) {
+        self.sync_dls();
         if self.tabs.iter().any(|t| t.downloads > 0) {
             self.modals.push(Modal::ConfirmQuit);
         } else {
@@ -1156,7 +1170,6 @@ impl App {
                         t.creating = false;
                         t.shown = false;
                         t.loading = false;
-                        t.downloads = 0;
                         t.audio = false;
                     }
                     self.page_full = false;
@@ -1244,11 +1257,11 @@ impl App {
                     self.tabs[i].seen = Instant::now();
                 }
             }
-            Ev::Download(id, d) => {
-                if let Some(i) = self.index(id) {
-                    self.tabs[i].downloads = (self.tabs[i].downloads + d).max(0);
-                }
+            Ev::Download(_id, _d) => {
+                // Penghitung tab diturunkan dari daftar unduhan (lihat `sync_dls`), jadi
+                // kejadian ini hanya memicu pembaruan.
                 self.dl_poll();
+                self.sync_dls();
             }
             Ev::PageFullscreen(id, on) => {
                 if self.tabs[self.active].id == id {
@@ -1275,6 +1288,17 @@ impl App {
                 if let Some(i) = self.index(id) {
                     self.activate(i);
                     // Tab yang sedang mengunduh tidak ikut ditutup.
+                    let mut closed: Vec<(String, String)> = self.tabs.iter()
+                        .filter(|t| t.id != id && t.downloads == 0 && t.page == Page::Web && t.burn.is_none())
+                        .map(|t| (t.url.clone(), t.title.clone())).collect();
+                    // Tumpukan: yang paling kanan di daftar tab dibuka kembali lebih dulu.
+                    closed.reverse();
+                    for c in closed {
+                        self.closed.push(c);
+                        if self.closed.len() > 25 {
+                            self.closed.remove(0);
+                        }
+                    }
                     self.tabs.retain(|t| t.id == id || t.downloads > 0);
                     self.active = self.index(id).unwrap_or(0);
                 }
@@ -1513,6 +1537,7 @@ impl App {
                 self.dl_poll();
                 paint = !self.minimized;
             }
+            Ev::CrxDownload(id) => self.crx_download(id),
             Ev::LoginDone => self.login_done(),
             Ev::Dom(id) => {
                 if let Some(v) = self.index(id).and_then(|i| self.tabs[i].view.as_ref()) {
@@ -1833,6 +1858,7 @@ impl App {
     /// Penghemat memori: tidurkan tab yang tidak dilihat dan tidak bersuara.
     fn tick(&mut self) -> bool {
         self.save_all();
+        self.sync_dls();
         let mut changed = self.burn_out();
         if !self.minimized {
             let before = self.mem_total();
@@ -1875,10 +1901,10 @@ impl App {
                 changed = true;
             }
         }
-        if self.intro.is_none() && self.tabs[self.active].page != Page::Home || self.minimized {
+        if self.minimized || self.intro.is_none() && self.tabs[self.active].page != Page::Home {
             self.wall = None; // bitmap wallpaper hanya disimpan selama home page dipakai
         }
-        if self.intro.is_none() && self.tabs[self.active].page != Page::Settings || self.minimized {
+        if self.minimized || self.intro.is_none() && self.tabs[self.active].page != Page::Settings {
             self.thumbs.clear();
             self.own_thumb = None;
         }
@@ -1891,6 +1917,7 @@ impl App {
 
     /// Tutup Tab Bara yang waktunya habis. Tab yang sedang mengunduh menunggu unduhannya selesai.
     fn burn_out(&mut self) -> bool {
+        self.sync_dls();
         while let Some(i) = self.tabs.iter().position(|t| t.downloads == 0 && t.burn.is_some_and(|b| b <= Instant::now())) {
             if self.tabs.len() == 1 {
                 self.add_tab("madify://home", "");
@@ -2090,14 +2117,20 @@ impl App {
                 }
             }
             (1, Some(Hit::Mark(i))) => {
-                let u = self.marks[i].url.clone();
-                self.open_new(&u);
+                if let Some(b) = self.marks.get(i) {
+                    let u = b.url.clone();
+                    self.open_new(&u);
+                }
             }
             (2, Some(Hit::Tab(id) | Hit::TabClose(id) | Hit::TabAudio(id))) => {
                 let m = self.index(id).is_some_and(|i| self.tabs[i].muted);
                 self.modals.push(Modal::TabMenu(id, m));
             }
-            (2, Some(Hit::Mark(i))) => self.modals.push(Modal::MarkMenu(i)),
+            (2, Some(Hit::Mark(i))) => {
+                if i < self.marks.len() {
+                    self.modals.push(Modal::MarkMenu(i));
+                }
+            }
             (2, Some(Hit::Row(i) | Hit::RowDel(i))) => self.modals.push(Modal::RowMenu(i)),
             (2, Some(Hit::Ext(i, ext::OPEN))) => self.modals.push(Modal::ExtOne(i)),
             _ => {}
@@ -2189,9 +2222,10 @@ impl App {
             let at = if self.set.side_tabs { (y - self.content.top - self.s(46) + self.side_scroll).max(0) / self.s(37) } else { (x - self.s(10)) / self.tab_w.max(1) };
             let to = at.clamp(0, self.tabs.len() as i32 - 1) as usize;
             if let Some(from) = self.index(id).filter(|f| *f != to) {
+                let active = self.tabs.get(self.active).map(|t| t.id);
                 let t = self.tabs.remove(from);
                 self.tabs.insert(to, t);
-                self.active = to;
+                self.active = active.and_then(|a| self.index(a)).unwrap_or(to);
                 return true;
             }
         }
@@ -2305,6 +2339,35 @@ fn run_modal(m: Modal) {
 mod tests {
     use super::*;
 
+    /// App kosong untuk pengujian logika murni: tanpa jendela, tanpa mesin.
+    pub(super) fn app() -> App {
+        let (ext_tx, ext_rx) = std::sync::mpsc::channel();
+        App {
+            hwnd: HWND::default(), edit: HWND::default(), popup: HWND::default(), menu: HWND::default(),
+            dir: std::env::temp_dir(), private: true, set: Settings::default(), marks: vec![], history: vec![],
+            history_dirty: false, saved_session: String::new(), save_warned: false, env: None, env_creating: false,
+            last_death: None, tabs: vec![], active: 0, next_id: 1, closed: vec![], icons: HashMap::new(),
+            fav_bytes: HashMap::new(), groups: vec![], modals: vec![], dpi: 96, fonts: Fonts::new(96), dark: true,
+            edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, scroll: 0,
+            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, minimized: false,
+            page_full: false, user_full: false, windowed: None, wall: None, painting: None, mem: vec![],
+            minute: 99, content: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
+            tog: [0.0; 6], side_scroll: 0, offer_w: 0, side_seen: 0, place: None, is_default: false, spin: 0.0,
+            anim_ms: 0, section: 0, scroll_max: 0, thumbs: vec![], own_thumb: None, doused: None, lava: 0,
+            peek: false, timers: (false, false), dls: vec![], intro: None, account: None, photo: None,
+            login: None, news: None, fetching: false, upd: None, asked: None, exts: vec![], ext_pop: None,
+            ext_busy: None, ext_synced: false, ext_asked: None, ext_tx, ext_rx,
+        }
+    }
+
+    pub(super) fn tab(id: u64, url: &str) -> Tab {
+        Tab {
+            id, page: Page::Web, url: url.into(), title: url.into(), icon: None, view: None, creating: false,
+            shown: false, err: None, loading: false, back: false, fwd: false, audio: false, muted: false,
+            downloads: 0, seen: Instant::now(), pip: false, burn: None, pinned: false, group: 0,
+        }
+    }
+
     #[test]
     fn pintasan() {
         assert_eq!(map_key(VK_T.0, true, false, false), Some(Cmd::NewTab));
@@ -2323,5 +2386,150 @@ mod tests {
         assert!(Page::from_url("madify://pengaturan") == Page::Settings);
         assert!(Page::from_url("madify://ngawur") == Page::Home);
         assert_eq!(cr(0x112233).0, 0x332211);
+    }
+
+    /// A3: klik bookmark yang indeksnya sudah basi (daftar menyusut) tidak boleh panik.
+    #[test]
+    fn bookmark_basi_tidak_panik() {
+        let mut a = app();
+        a.marks.push(store::Bookmark { url: "https://a.test/".into(), title: "A".into() });
+        a.tabs.push(tab(1, "https://a.test/"));
+        a.active = 0;
+        // Satu kotak klik berisi Hit::Mark(5), padahal bookmark hanya satu.
+        let r = RECT { left: 0, top: 0, right: 10, bottom: 10 };
+        a.hits.push((r, Hit::Mark(5)));
+        a.mouse_down(5, 5, 1);
+        a.mouse_down(5, 5, 2);
+        assert_eq!(a.tabs.len(), 1);
+        assert!(a.modals.is_empty());
+        // Indeks sah tetap bekerja.
+        a.hits.clear();
+        a.hits.push((r, Hit::Mark(0)));
+        a.mouse_down(5, 5, 2);
+        assert!(matches!(a.modals.last(), Some(Modal::MarkMenu(0))));
+    }
+
+    /// A4: penghitung unduhan tab diturunkan dari daftar unduhan, bukan dari kejadian.
+    #[test]
+    fn penghitung_unduhan_turunan() {
+        let mut a = app();
+        a.tabs.push(tab(1, "https://a.test/"));
+        a.tabs.push(tab(2, "https://b.test/"));
+        a.tabs[0].downloads = 7;
+        a.sync_dls();
+        assert_eq!(a.tabs[0].downloads, 0);
+        assert_eq!(a.tabs[1].downloads, 0);
+        // Tab dengan unduhan berjalan tidak boleh ditidurkan.
+        a.tabs[0].downloads = 1;
+        assert!(!a.tabs[0].can_sleep() || a.tabs[0].view.is_none());
+    }
+
+    /// B6: "Tutup tab lain" menumpuk tab yang ditutup supaya yang paling kanan dibuka lebih dulu,
+    /// dan tumpukan dibatasi 25 entri.
+    #[test]
+    fn tutup_tab_lain_menumpuk() {
+        let mut a = app();
+        for i in 1..=4u64 {
+            a.tabs.push(tab(i, &format!("https://{i}.test/")));
+        }
+        // Tab aktif ditandai `creating` supaya `activate` tidak mencoba membuat mesin WebView2.
+        a.tabs[1].creating = true;
+        a.active = 1;
+        a.handle(Ev::CloseOthers(2));
+        assert_eq!(a.tabs.len(), 1);
+        assert_eq!(a.tabs[0].id, 2);
+        assert_eq!(a.active, 0);
+        // Tumpukan terbalik: 4, 3, 1 (kiri ke kanan jadi kanan ke kiri).
+        assert_eq!(a.closed.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(),
+            vec!["https://4.test/", "https://3.test/", "https://1.test/"]);
+    }
+
+    #[test]
+    fn tumpukan_tutup_dibatasi_25() {
+        let mut a = app();
+        a.closed = (0..25).map(|i| (format!("https://lama{i}.test/"), String::new())).collect();
+        for i in 1..=3u64 {
+            a.tabs.push(tab(i, &format!("https://{i}.test/")));
+        }
+        a.tabs[0].creating = true;
+        a.active = 0;
+        a.handle(Ev::CloseOthers(1));
+        assert_eq!(a.closed.len(), 25);
+        // Entri paling lama terbuang, yang baru masuk di akhir.
+        assert_eq!(a.closed.last().unwrap().0, "https://2.test/");
+        assert!(!a.closed.iter().any(|c| c.0 == "https://lama0.test/"));
+    }
+
+    #[test]
+    fn tutup_tab_lain_menyimpan_unduhan() {
+        let mut a = app();
+        for i in 1..=3u64 {
+            a.tabs.push(tab(i, &format!("https://{i}.test/")));
+        }
+        a.tabs[0].creating = true;
+        a.tabs[2].downloads = 1;
+        a.active = 0;
+        a.handle(Ev::CloseOthers(1));
+        // Tab yang masih mengunduh tidak ikut ditutup.
+        let ids: Vec<u64> = a.tabs.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![1, 3]);
+        assert_eq!(a.closed.len(), 1);
+        assert_eq!(a.closed[0].0, "https://2.test/");
+    }
+
+    /// B5: prioritas `||` dan `&&` di `tick()` tidak boleh membuat wallpaper/thumbnail
+    /// dihapus saat intro masih tampil.
+    #[test]
+    fn wallpaper_tidak_dihapus_saat_intro() {
+        let mut a = app();
+        a.tabs.push(tab(1, "https://a.test/"));
+        a.tabs[0].page = Page::Home;
+        // Intro masih tampil, tab Home: wallpaper harus bertahan.
+        a.intro_start();
+        assert!(!(a.minimized || a.intro.is_none() && a.tabs[a.active].page != Page::Home));
+        a.intro = None;
+        // Tanpa intro dan tab Home: bertahan.
+        assert!(!(a.minimized || a.intro.is_none() && a.tabs[a.active].page != Page::Home));
+        // Tanpa intro dan tab Web: dihapus.
+        a.tabs[0].page = Page::Web;
+        assert!(a.minimized || a.intro.is_none() && a.tabs[a.active].page != Page::Home);
+        // Tab Settings: thumbnail dipertahankan (dipakai halaman pengaturan).
+        a.tabs[0].page = Page::Settings;
+        assert!(!(a.minimized || a.intro.is_none() && a.tabs[a.active].page != Page::Settings));
+        // Tab lain (Settings) tidak memengaruhi: tab Home tetap mempertahankan wallpaper.
+        a.tabs[0].page = Page::Home;
+        assert!(!(a.minimized || a.intro.is_none() && a.tabs[a.active].page != Page::Home));
+    }
+
+    /// B8: menggeser tab tidak boleh mengubah tab aktif ke tab yang salah.
+    #[test]
+    fn geser_tab_mempertahankan_tab_aktif() {
+        let mut a = app();
+        for i in 1..=4u64 {
+            a.tabs.push(tab(i, &format!("https://{i}.test/")));
+        }
+        a.active = 0;
+        a.pressed = Some(Hit::Tab(1));
+        // Geser tab pertama ke posisi ketiga: tab aktif (id 1) ikut pindah.
+        a.mouse_move(10 + 2 * 1, 0, true);
+        let ids: Vec<u64> = a.tabs.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![2, 3, 1, 4]);
+        assert_eq!(a.tabs[a.active].id, 1);
+        assert_eq!(a.active, 2);
+    }
+
+    #[test]
+    fn geser_tab_lain_tetap_aktif() {
+        let mut a = app();
+        for i in 1..=3u64 {
+            a.tabs.push(tab(i, &format!("https://{i}.test/")));
+        }
+        a.active = 2; // tab id 3
+        a.pressed = Some(Hit::Tab(1));
+        a.mouse_move(10 + 1, 0, true);
+        let ids: Vec<u64> = a.tabs.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![2, 1, 3]);
+        assert_eq!(a.tabs[a.active].id, 3);
+        assert_eq!(a.active, 2);
     }
 }

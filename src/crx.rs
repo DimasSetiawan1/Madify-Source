@@ -32,19 +32,73 @@ fn valid(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b))
 }
 
+/// Alamat ini paket ekstensi (`.crx`) dari host yang memang menyediakan paket ekstensi.
+pub fn is_crx(url: &str) -> bool {
+    let base = url.split(['?', '#']).next().unwrap_or(url);
+    let Some(rest) = base.strip_prefix("https://").or_else(|| base.strip_prefix("http://")) else { return false };
+    let Some((host, path)) = rest.split_once('/') else { return false };
+    let trusted = matches!(host, "clients2.google.com" | "chromewebstore.googleapis.com" | "clients2.googleusercontent.com");
+    if !trusted {
+        return false;
+    }
+    path.to_ascii_lowercase().ends_with(".crx")
+        || (host == "clients2.google.com" && path.starts_with("service/update2/crx") && url.contains("id%3D"))
+}
+
+/// Id ekstensi di dalam alamat paket: parameter `x` (`id%3D<id>%26uc`) atau
+/// nama berkas `<id>.crx`.
+pub fn crx_id(url: &str) -> Option<&str> {
+    if !is_crx(url) {
+        return None;
+    }
+    // Alamat `<id>.crx`: id-nya nama berkasnya sendiri.
+    let base = url.split(['?', '#']).next().unwrap_or(url);
+    let file = base.rsplit('/').next().unwrap_or(base);
+    if file.len() > 4 && file[file.len() - 4..].eq_ignore_ascii_case(".crx") && valid(&file[..file.len() - 4]) {
+        return Some(&file[..file.len() - 4]);
+    }
+    // Alamat layanan paket: id ada di query, ter-encode (`x=id%3D<id>%26uc`) atau polos (`x=id=<id>`).
+    let query = url.split(['?', '#']).nth(1).unwrap_or("");
+    let mut rest = query;
+    while let Some(at) = rest.find("id%3D").or_else(|| rest.find("id=")) {
+        let sep = if rest[at..].starts_with("id%3D") { 5 } else { 3 };
+        let value = &rest[at + sep..];
+        let n = value.bytes().take_while(|b| (b'a'..=b'p').contains(b)).count();
+        if n == 32 {
+            return Some(&value[..32]);
+        }
+        rest = &rest[at + 1..];
+    }
+    None
+}
+
 /// Id ekstensi bila alamat ini halaman ekstensi di Chrome Web Store.
 pub fn store_id(url: &str) -> Option<&str> {
-    let path = url.strip_prefix("https://chromewebstore.google.com/")?;
-    let path = path.split(['?', '#']).next()?;
-    path.starts_with("detail/").then(|| path.split('/').find(|p| valid(p)))?
+    let rest = url
+        .strip_prefix("https://chromewebstore.google.com/")
+        .or_else(|| url.strip_prefix("https://chrome.google.com/webstore/"))?;
+    let path = rest.split(['?', '#']).next()?;
+    let mut parts = path.split('/');
+    while let Some(seg) = parts.next() {
+        if seg == "detail" {
+            return parts.find(|p| valid(p));
+        }
+    }
+    None
 }
 
 pub fn folder(dir: &Path, id: &str) -> PathBuf {
     dir.join("ekstensi").join(id)
 }
 
+/// Berkas paket `.crx` yang ditangkap saat mulai diunduh: diunduh ke folder data
+/// Madify, bukan ke folder Unduhan pengguna, lalu dibaca sekali oleh alur ekstensi.
+pub fn download_path(dir: &Path, id: &str) -> PathBuf {
+    dir.join("ekstensi").join(format!("{id}.crx"))
+}
+
 fn varint(b: &mut &[u8]) -> Option<u64> {
-    let mut v = 0;
+    let mut v = 0u64;
     for i in 0..10 {
         let (x, rest) = b.split_first()?;
         *b = rest;
@@ -215,6 +269,17 @@ pub fn fetch(dir: &Path, id: &str) -> Result<Info, String> {
     unpack(dir, id, key, zip)
 }
 
+/// Siapkan ekstensi dari paket `.crx` yang sudah diunduh (berkas dari tautan unduhan).
+/// Paket tetap harus cocok dengan `id`; isinya tidak diunduh ulang.
+pub fn install(dir: &Path, id: &str, raw: &[u8]) -> Result<Info, String> {
+    let bad = || tr("Paket ekstensinya rusak.").to_string();
+    if !valid(id) {
+        return Err(bad());
+    }
+    let (key, zip) = split(raw, id).ok_or_else(bad)?;
+    unpack(dir, id, key, zip)
+}
+
 fn unpack(dir: &Path, id: &str, key: &[u8], zip: &[u8]) -> Result<Info, String> {
     let e = |e: std::io::Error| e.to_string();
     let new = dir.join("ekstensi").join(format!("{id}.baru"));
@@ -303,10 +368,23 @@ mod tests {
     #[test]
     fn alamat_toko() {
         let id = "ddkjiahejlhfcafbddmgiahcphecmpfh";
+        // Bentuk yang sudah ada: /detail/<nama-atau-id>/<id>.
         assert_eq!(store_id(&format!("https://chromewebstore.google.com/detail/ublock-origin-lite/{id}?hl=en")), Some(id));
         assert_eq!(store_id(&format!("https://chromewebstore.google.com/detail/{id}")), Some(id));
-        assert_eq!(store_id("https://chromewebstore.google.com/category/extensions"), None);
+        // Awalan locale/pengguna di depan detail.
+        assert_eq!(store_id(&format!("https://chromewebstore.google.com/u/0/detail/ublock-origin-lite/{id}?hl=en")), Some(id));
+        assert_eq!(store_id(&format!("https://chromewebstore.google.com/u/1/detail/{id}")), Some(id));
+        assert_eq!(store_id(&format!("https://chromewebstore.google.com/u/2/detail/x/{id}")), Some(id));
+        // Bentuk lama chrome.google.com/webstore/detail/...
+        assert_eq!(store_id(&format!("https://chrome.google.com/webstore/detail/ublock-origin-lite/{id}")), Some(id));
+        assert_eq!(store_id(&format!("https://chrome.google.com/webstore/detail/{id}?hl=id")), Some(id));
+        // Host lain ditolak.
         assert_eq!(store_id(&format!("https://palsu.com/detail/x/{id}")), None);
+        assert_eq!(store_id(&format!("https://chromewebstore.google.com.evil.com/detail/{id}")), None);
+        // Bentuk alamat salah.
+        assert_eq!(store_id("https://chromewebstore.google.com/category/extensions"), None);
+        assert_eq!(store_id(&format!("https://chromewebstore.google.com/detail/x/not-an-id-{id}")), None);
+        assert_eq!(store_id(&format!("https://chromewebstore.google.com/detail/{}", "a".repeat(31))), None);
     }
 
     #[test]
@@ -327,6 +405,30 @@ mod tests {
             assert_eq!(split(&raw[..n], &id), None);
         }
         assert_eq!((b64(b"abcd"), b64(b"abc")), ("YWJjZA==".into(), "YWJj".into()));
+    }
+
+    #[test]
+    fn alamat_paket_crx() {
+        let id = "ddkjiahejlhfcafbddmgiahcphecmpfh";
+        // Alamat yang dipakai Chrome saat memasang dari toko.
+        let a = format!("https://clients2.google.com/service/update2/crx?response=redirect&prodversion=120.0&acceptformat=crx3&x=id%3D{id}%26installsource%3Dondemand%26uc");
+        assert!(is_crx(&a));
+        assert_eq!(crx_id(&a), Some(id), "alamat toko");
+        // Alamat `.crx` langsung.
+        assert_eq!(crx_id(&format!("https://chromewebstore.googleapis.com/download/crx/{id}.crx")), Some(id), "crx langsung");
+        // Host lain ditolak walau berakhiran .crx.
+        assert_eq!(crx_id(&format!("https://palsu.com/x/{id}.crx")), None, "host palsu");
+        assert!(!is_crx(&format!("https://palsu.com/x/{id}.crx")));
+        assert!(!is_crx("https://chromewebstore.google.com.evil.com/x.crx"));
+        // Host Google lain tidak boleh dipakai menyelundupkan paket.
+        assert!(!is_crx(&format!("https://drive.google.com/x/{id}.crx")));
+        // Bukan paket: alamat layanan update tanpa id.
+        assert!(!is_crx("https://clients2.google.com/service/update2/crx?response=redirect"));
+        assert_eq!(crx_id(&format!("https://clients2.google.com/x.zip?x=id%3D{id}")), None);
+        // Id cacat ditolak.
+        assert_eq!(crx_id("https://clients2.google.com/x.crx?x=id%3Dabc"), None);
+        assert_eq!(crx_id(&format!("https://clients2.google.com/x.crx?x=id%3D{}", "a".repeat(31))), None);
+        assert_eq!(crx_id("https://clients2.google.com/x.crx"), None);
     }
 
     #[test]

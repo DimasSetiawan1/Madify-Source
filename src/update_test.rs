@@ -5,6 +5,21 @@ use std::io::{Read, Write};
 fn banding_versi() {
     assert!(newer("v1.0.1", "1.0.0") && newer("1.10", "1.9.9") && newer("2", "1.99.99"));
     assert!(!newer("1.0.0", "1.0.0") && !newer("0.9", "1.0.0") && !newer("beta", "1.0.0") && !newer("1.0.0.1", "1.0.0"));
+    // Tag pra-rilis: akhiran "-beta"/"-rc1" dibuang sebelum diurutkan.
+    assert!(newer("v1.2.3-beta", "1.2.2"));
+    assert!(!newer("1.2.3-rc1", "1.2.3"));
+}
+
+#[test]
+fn baca_nomor_versi() {
+    assert_eq!(numbers("v1.2.3"), Some([1, 2, 3]));
+    assert_eq!(numbers(" 1.2.3-beta "), Some([1, 2, 3]));
+    // Empat komponen tidak terbaca (hanya tiga angka yang ditampung).
+    assert_eq!(numbers("1.2.3.4"), None);
+    // Tanpa angka sama sekali -> tidak terbaca, bukan 0.
+    assert_eq!(numbers("beta"), None);
+    assert_eq!(numbers("1.beta.3"), None);
+    assert_eq!(numbers("1.2.3-rc1"), Some([1, 2, 3]));
 }
 
 #[test]

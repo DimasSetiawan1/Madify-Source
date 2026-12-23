@@ -191,9 +191,21 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
     Ok(())
 }
 
+/// Pesan EDIT bawaan untuk Ctrl+A/C/V/X/Z: (message, wParam, lParam).
+/// `None` bila tombolnya bukan salah satu pintasan kotak alamat.
+fn edit_ctrl_msg(vk: u16) -> Option<(u32, WPARAM, LPARAM)> {
+    match VIRTUAL_KEY(vk) {
+        VK_A => Some((0x00B1 /* EM_SETSEL */, WPARAM(0), LPARAM(-1))),
+        VK_C => Some((0x0301 /* WM_COPY */, WPARAM(0), LPARAM(0))),
+        VK_V => Some((0x0302 /* WM_PASTE */, WPARAM(0), LPARAM(0))),
+        VK_X => Some((0x0300 /* WM_CUT */, WPARAM(0), LPARAM(0))),
+        VK_Z => Some((0x0304 /* WM_UNDO */, WPARAM(0), LPARAM(0))),
+        _ => None,
+    }
+}
+
 /// Pintasan keyboard dan tombol khusus kotak alamat. Benar bila pesan sudah ditangani.
-unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {
-    if m.hwnd != hwnd && m.hwnd != edit {
+unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {    if m.hwnd != hwnd && m.hwnd != edit {
         return false;
     }
     if m.message == WM_LBUTTONDOWN && m.hwnd == edit && GetFocus() != edit {
@@ -209,6 +221,12 @@ unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {
         return true;
     }
     if m.hwnd == edit {
+        // EDIT bawaan tidak paham Ctrl+A/C/V/X/Z; teruskan lewat pesan standar.
+        if GetKeyState(VK_CONTROL.0 as i32) < 0 {
+            let Some((msg, wp, lp)) = edit_ctrl_msg(vk) else { return false };
+            SendMessageW(edit, msg, Some(wp), Some(lp));
+            return true;
+        }
         let ev = match VIRTUAL_KEY(vk) {
             VK_RETURN => Ev::UrlEnter,
             VK_ESCAPE => Ev::UrlEsc,
@@ -494,4 +512,22 @@ pub fn pick_image(owner: HWND) -> Option<PathBuf> {
     }
     let n = buf.iter().position(|c| *c == 0)?;
     Some(String::from_utf16_lossy(&buf[..n]).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C9: pintasan Ctrl di kotak alamat dilanjutkan ke pesan EDIT standar.
+    #[test]
+    fn pintasan_ctrl_kotak_alamat() {
+        assert_eq!(edit_ctrl_msg(VK_A.0), Some((0x00B1, WPARAM(0), LPARAM(-1))));
+        assert_eq!(edit_ctrl_msg(VK_C.0), Some((0x0301, WPARAM(0), LPARAM(0))));
+        assert_eq!(edit_ctrl_msg(VK_V.0), Some((0x0302, WPARAM(0), LPARAM(0))));
+        assert_eq!(edit_ctrl_msg(VK_X.0), Some((0x0300, WPARAM(0), LPARAM(0))));
+        assert_eq!(edit_ctrl_msg(VK_Z.0), Some((0x0304, WPARAM(0), LPARAM(0))));
+        // Tombol lain tidak ditangani: biarkan EDIT yang mengurus (mengetik, panah, dsb).
+        assert!(edit_ctrl_msg(VK_B.0).is_none());
+        assert!(edit_ctrl_msg(VK_RETURN.0).is_none());
+    }
 }

@@ -57,6 +57,13 @@ pub(super) const OPEN: u8 = 7;
 /// Sematkan / lepas ikon ekstensi dari toolbar.
 pub(super) const PIN: u8 = 8;
 
+/// Jalankan pekerjaan ekstensi di utas pemanggil; paniknya ditangkap dan diubah menjadi
+/// pesan gagal supaya `ext_busy` tidak pernah terkunci selamanya.
+fn run_job(f: impl FnOnce() -> Option<crx::Msg>) -> Option<crx::Msg> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+        .unwrap_or_else(|_| Some(crx::Msg::Failed(String::from("terjadi kesalahan"))))
+}
+
 impl App {
     pub(super) fn load_exts(&mut self) {
         if self.private {
@@ -102,10 +109,36 @@ impl App {
     fn ext_job(&mut self, f: impl FnOnce() -> Option<crx::Msg> + Send + 'static) {
         let (tx, hwnd) = (self.ext_tx.clone(), self.hwnd.0 as isize);
         std::thread::spawn(move || {
-            if let Some(m) = f() {
+            // Panik di utas pekerja tidak boleh membuat `ext_busy` terkunci selamanya:
+            // tangkap, lalu tetap kirim pesan gagal agar `ext_msg` membersihkan `ext_busy`.
+            let m = run_job(f);
+            if let Some(m) = m {
                 let _ = tx.send(m);
                 let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_EXT, WPARAM(0), LPARAM(0)) };
             }
+        });
+    }
+
+    /// Paket ekstensi (`.crx`) yang ditangkap saat mulai diunduh tidak masuk ke halaman
+    /// Unduhan: alurnya sama dengan tombol "Pasang di Madify" di Chrome Web Store, hanya
+    /// saja paketnya sudah diunduh mesin ke folder data sehingga tidak diunduh dua kali.
+    pub(super) fn crx_download(&mut self, id: String) {
+        if self.live_exts().any(|(_, e)| e.id == id) {
+            return self.open_page(Page::Extensions);
+        }
+        if self.ext_busy.is_some() {
+            return;
+        }
+        self.ext_busy = Some(id.clone());
+        let (dir, path) = (self.dir.clone(), crx::download_path(&self.dir, &id));
+        self.ext_job(move || {
+            let raw = std::fs::read(&path).map_err(|e| e.to_string());
+            // Paket sekali pakai: setelah dibaca, tidak perlu disimpan di folder data.
+            let _ = std::fs::remove_file(&path);
+            Some(match raw.and_then(|raw| crx::install(&dir, &id, &raw)) {
+                Ok(i) => crx::Msg::Ready(id, i),
+                Err(e) => crx::Msg::Failed(e),
+            })
         });
     }
 
@@ -424,5 +457,53 @@ impl App {
             c.text(&name, &RECT { left: l, top: cy - s(22), right: end - s(8), bottom: cy }, &self.fonts.bold, if on { k.text } else { k.dim }, LEFT);
             c.text(&about, &RECT { left: l, top: cy, right: end - s(8), bottom: cy + s(20) }, &self.fonts.small, k.dim, LEFT);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// B7: panik di pekerjaan ekstensi tidak boleh membuat `ext_busy` terkunci;
+    /// kegagalannya harus datang sebagai pesan gagal yang membersihkannya.
+    #[test]
+    fn panik_jadi_pesan_gagal() {
+        let m = run_job(|| -> Option<crx::Msg> { panic!("meledak") });
+        assert!(matches!(m, Some(crx::Msg::Failed(s)) if s == "terjadi kesalahan"));
+    }
+
+    #[test]
+    fn pekerjaan_normal_tetap_lewat() {
+        assert!(run_job(|| None).is_none());
+        let m = run_job(|| Some(crx::Msg::Failed(String::from("x"))));
+        assert!(matches!(m, Some(crx::Msg::Failed(s)) if s == "x"));
+    }
+
+    /// Paket ekstensi yang ditangkap lewat DownloadStarting: ekstensi yang sudah terpasang
+    /// membuka halaman Ekstensi alih-alih memasang ulang, dan paket yang berkasnya belum
+    /// ada tidak membuat `ext_busy` terkunci.
+    #[test]
+    fn tangkap_crx_membuka_halaman_ekstensi() {
+        let mut a = super::super::tests::app();
+        let id = "ddkjiahejlhfcafbddmgiahcphecmpfh";
+        a.tabs.push(super::super::tests::tab(1, "https://a.test/"));
+        a.exts.push(Ext { id: id.into(), on: true, gone: false, pin: false, info: Info::default(), icon: None });
+        a.crx_download(id.into());
+        // Tidak diunduh ulang: `ext_busy` tetap kosong dan unduhan tidak hilang ke halaman Unduhan.
+        assert!(a.ext_busy.is_none());
+        assert!(a.dls.is_empty());
+        // Alurnya membuka halaman Ekstensi, bukan memasang ulang.
+        assert!(a.tabs.iter().any(|t| t.page == Page::Extensions));
+    }
+
+    /// Paket yang belum ada berkasnya tidak boleh membuat `ext_busy` terkunci selamanya.
+    #[test]
+    fn tangkap_crx_berkas_hilang_jadi_pesan_gagal() {
+        let mut a = super::super::tests::app();
+        a.crx_download("ddkjiahejlhfcafbddmgiahcphecmpfh".into());
+        assert!(a.ext_busy.is_some());
+        // Pekerjaan di thread lain akan mengirim pesan gagal; `ext_msg` yang membersihkannya.
+        let m = a.ext_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(m, crx::Msg::Failed(_)));
     }
 }
