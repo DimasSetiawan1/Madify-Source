@@ -213,6 +213,9 @@ unsafe fn delete_word_left(edit: HWND) {
     };
     SendMessageW(edit, 0x00B1 /* EM_SETSEL */, Some(WPARAM(a)), Some(LPARAM(b as isize)));
     SendMessageW(edit, 0x00C5 /* EM_REPLACESEL */, Some(WPARAM(1)), Some(LPARAM(0)));
+    // Seleksi dijadikan titik sisip di posisi awal kata yang dihapus, sehingga
+    // ketikan berikutnya tidak menimpa teks yang tersisa.
+    SendMessageW(edit, 0x00B1 /* EM_SETSEL */, Some(WPARAM(a)), Some(LPARAM(a as isize)));
 }
 
 fn delete_range(start: usize, end: usize) -> (usize, usize) {
@@ -268,9 +271,17 @@ unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {    if m.hwnd 
         return false;
     }
     let vk = m.wParam.0 as u16;
-    if m.hwnd == edit && GetKeyState(VK_CONTROL.0 as i32) < 0 && VIRTUAL_KEY(vk) == VK_BACK {
-        delete_word_left(edit);
-        return true;
+    // Ctrl+Backspace bisa datang saat fokus sudah di kotak alamat, tetapi juga
+    // saat pesan keyboard masih diteruskan ke jendela induk. Tangani keduanya
+    // agar kebiasaan Ctrl+Backspace tidak meninggalkan seleksi atau fokus.
+    if GetKeyState(VK_CONTROL.0 as i32) < 0 && VIRTUAL_KEY(vk) == VK_BACK {
+        if m.hwnd == edit || GetFocus() == edit {
+            delete_word_left(edit);
+            // Fokus tetap di kotak alamat: Ctrl+Backspace tidak boleh memindahkan
+            // ketikan berikutnya ke jendela induk atau ke awal teks.
+            let _ = SetFocus(Some(edit));
+            return true;
+        }
     }
     if let Some(c) = key_to_cmd(vk) {
         dispatch(Ev::Cmd(c));
