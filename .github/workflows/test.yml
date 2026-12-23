@@ -1,0 +1,19 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Toolchain MSVC 64-bit sudah tersedia di runner windows-latest.
+      - name: Build dan test
+        shell: pwsh
+        run: .\build.ps1 -Test
