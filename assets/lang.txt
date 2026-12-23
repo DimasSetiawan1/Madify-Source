@@ -98,6 +98,13 @@ Pulihkan tab saat Madify dibuka|Restore tabs when Madify opens|Restaurar pestañ
 Halaman baru dimuat ketika tabnya diklik|Pages load only when you click their tab|Las páginas se cargan al hacer clic|点击标签页时才加载
 Folder data|Data folder|Carpeta de datos|数据文件夹
 Buka folder|Open folder|Abrir carpeta|打开文件夹
+Tutup jendela|Close window|Cerrar ventana|关闭窗口
+Tab berikutnya|Next tab|Pestaña siguiente|下一个标签页
+Tab sebelumnya|Previous tab|Pestaña anterior|上一个标签页
+Pilih tab 1-8 / terakhir|Select tab 1-8 / last|Seleccionar pestaña 1-8 / última|选择标签页 1-8 / 最后一个
+Perbesar halaman|Zoom in page|Ampliar página|放大页面
+Perkecil halaman|Zoom out page|Reducir página|缩小页面
+Zoom 100%|Zoom 100%|Zoom 100 %|缩放 100%
 Tutup tab|Close tab|Cerrar pestaña|关闭标签页
 Buka lagi tab tertutup|Reopen closed tab|Reabrir pestaña cerrada|重新打开关闭的标签页
 Pindah tab|Switch tab|Cambiar de pestaña|切换标签页

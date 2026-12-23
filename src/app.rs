@@ -2449,11 +2449,7 @@ mod tests {
         assert_eq!(a.tabs[0].downloads, 0);
         assert_eq!(a.tabs[1].downloads, 0);
         assert_eq!(a.dl_count(a.tabs[0].id), 0);
-        a.dls.items.push(dl::Dl {
-            op: None, tab: a.tabs[0].id, keep: false, path: PathBuf::new(), host: String::new(),
-            got: 0, total: 0, state: dl::State::Run, why: "", marks: VecDeque::new(), speed: 0.0,
-            active: Duration::ZERO, last: Instant::now(),
-        });
+        a.dls.items.push(dl::Dl::running_for_test(a.tabs[0].id));
         a.sync_dls();
         assert_eq!(a.tabs[0].downloads, 1);
         assert!(!a.tabs[0].can_sleep());

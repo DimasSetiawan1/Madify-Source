@@ -59,6 +59,14 @@ fn left(secs: f64) -> String {
 }
 
 impl Dl {
+    #[cfg(test)]
+    pub(super) fn running_for_test(tab: u64) -> Self {
+        Self {
+            op: None, tab, keep: false, path: PathBuf::new(), host: String::new(), got: 0, total: 0, state: State::Run,
+            why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
+        }
+    }
+
     fn name(&self) -> String {
         self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }

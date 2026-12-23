@@ -191,6 +191,58 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
     Ok(())
 }
 
+/// Hapus satu kata di kiri caret pada kotak EDIT. Bila ada seleksi, hapus seleksinya dulu.
+unsafe fn delete_word_left(edit: HWND) {
+    let (mut start, mut end) = (0u32, 0u32);
+    SendMessageW(
+        edit,
+        0x00B0 /* EM_GETSEL */,
+        Some(WPARAM(&mut start as *mut u32 as usize)),
+        Some(LPARAM(&mut end as *mut u32 as isize)),
+    );
+    let (a, b) = delete_range(start as usize, end as usize);
+    let (a, b) = if a == b {
+        let len = GetWindowTextLengthW(edit).max(0) as usize;
+        let mut buf = vec![0u16; len + 1];
+        let copied = GetWindowTextW(edit, &mut buf) as usize;
+        let text = &buf[..copied.min(len)];
+        let caret = start.min(end) as usize;
+        (word_start(text, caret), caret)
+    } else {
+        (a, b)
+    };
+    SendMessageW(edit, 0x00B1 /* EM_SETSEL */, Some(WPARAM(a)), Some(LPARAM(b as isize)));
+    SendMessageW(edit, 0x00C5 /* EM_REPLACESEL */, Some(WPARAM(1)), Some(LPARAM(0)));
+}
+
+fn delete_range(start: usize, end: usize) -> (usize, usize) {
+    (start.min(end), start.max(end))
+}
+
+fn is_space(c: u16) -> bool {
+    c == 0x20 || (0x09..=0x0d).contains(&c) || c == 0x00a0 || c == 0x3000
+}
+
+fn is_word_boundary(c: u16) -> bool {
+    is_space(c) || c == b'/' as u16 || c == b'.' as u16
+}
+
+fn word_start(text: &[u16], caret: usize) -> usize {
+    let mut start = caret.min(text.len());
+    while start > 0 && is_space(text[start - 1]) {
+        start -= 1;
+    }
+    while start > 0 && !is_word_boundary(text[start - 1]) {
+        start -= 1;
+    }
+    start
+}
+
+#[cfg(test)]
+fn word_start_str(text: &str, caret: usize) -> usize {
+    word_start(&text.encode_utf16().collect::<Vec<_>>(), caret)
+}
+
 /// Pesan EDIT bawaan untuk Ctrl+A/C/V/X/Z: (message, wParam, lParam).
 /// `None` bila tombolnya bukan salah satu pintasan kotak alamat.
 fn edit_ctrl_msg(vk: u16) -> Option<(u32, WPARAM, LPARAM)> {
@@ -217,7 +269,7 @@ unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {    if m.hwnd 
     }
     let vk = m.wParam.0 as u16;
     if m.hwnd == edit && GetKeyState(VK_CONTROL.0 as i32) < 0 && VIRTUAL_KEY(vk) == VK_BACK {
-        SendMessageW(edit, WM_CHAR, Some(WPARAM(0x7f)), Some(LPARAM(0)));
+        delete_word_left(edit);
         return true;
     }
     if let Some(c) = key_to_cmd(vk) {
@@ -521,6 +573,23 @@ pub fn pick_image(owner: HWND) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn awal_kata_ctrl_backspace_dalam_utf16() {
+        assert_eq!(delete_range(4, 9), (4, 9));
+        assert_eq!(delete_range(9, 4), (4, 9));
+        assert_eq!(delete_range(4, 4), (4, 4));
+        assert_eq!(word_start_str("", 0), 0);
+        assert_eq!(word_start_str("kata   ", 7), 0);
+
+        let url = "https://contoh.test/a.b";
+        assert_eq!(word_start_str(url, url.encode_utf16().count()), url.encode_utf16().count() - 1);
+
+        let text = "awal 🌋é";
+        let caret = text.encode_utf16().count();
+        let expected = "awal ".encode_utf16().count();
+        assert_eq!(word_start_str(text, caret), expected);
+    }
 
     /// C9: pintasan Ctrl di kotak alamat dilanjutkan ke pesan EDIT standar.
     #[test]
