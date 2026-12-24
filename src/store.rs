@@ -280,18 +280,20 @@ pub fn is_blocked(url: &str) -> bool {
 pub fn suggest(q: &str, marks: &[Bookmark], history: &[Visit], max: usize) -> Vec<Bookmark> {
     let q = q.trim().to_lowercase();
     let mut out: Vec<Bookmark> = Vec::new();
-    if q.is_empty() {
+    if q.is_empty() || max == 0 {
         return out;
     }
-    let all = marks
-        .iter()
-        .map(|b| (&b.url, &b.title))
-        .chain(history.iter().rev().map(|v| (&v.url, &v.title)));
+    // Satu buffer huruf kecil dipakai ulang supaya tidak mengalokasi tiap entri.
+    let mut low = String::new();
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let all = marks.iter().map(|b| (b.url.as_str(), b.title.as_str()))
+        .chain(history.iter().rev().map(|v| (v.url.as_str(), v.title.as_str())));
     for (url, title) in all {
-        if (url.to_lowercase().contains(&q) || title.to_lowercase().contains(&q))
-            && !out.iter().any(|o| o.url == *url)
-        {
-            out.push(Bookmark { url: url.clone(), title: title.clone() });
+        if !seen.insert(url) {
+            continue;
+        }
+        if contains_lower(url, &q, &mut low) || contains_lower(title, &q, &mut low) {
+            out.push(Bookmark { url: url.to_string(), title: title.to_string() });
             if out.len() == max {
                 break;
             }
@@ -300,25 +302,27 @@ pub fn suggest(q: &str, marks: &[Bookmark], history: &[Visit], max: usize) -> Ve
     out
 }
 
+/// Apakah `haystack` (tanpa peduli huruf besar) memuat `needle` yang sudah huruf kecil.
+/// `low` dipakai ulang sebagai buffer agar tidak mengalokasi `String` baru tiap panggilan.
+fn contains_lower(haystack: &str, needle: &str, low: &mut String) -> bool {
+    low.clear();
+    low.extend(haystack.chars().flat_map(|c| c.to_lowercase()));
+    low.contains(needle)
+}
+
 /// Alamat lengkap yang cocok dengan awalan nama host, mencari seluruh riwayat dan bookmark.
 /// Nilai kedua adalah bagian yang perlu dipilih di kotak alamat.
 pub fn host_completion(input: &str, marks: &[Bookmark], history: &[Visit]) -> (String, String) {
     let input = input.trim();
-    let mut urls = Vec::new();
-    for b in marks {
-        urls.push(&b.url);
-    }
-    for v in history.iter().rev() {
-        urls.push(&v.url);
-    }
-    let mut seen = Vec::new();
-    for url in urls {
-        if seen.iter().any(|u: &&String| *u == url) {
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    // Bookmark dulu, lalu riwayat terbaru; duplikat dilewati tanpa pencarian kuadratik.
+    let all = marks.iter().map(|b| b.url.as_str()).chain(history.iter().rev().map(|v| v.url.as_str()));
+    for url in all {
+        if !seen.insert(url) {
             continue;
         }
-        seen.push(url);
         if let Some(suffix) = host_prefix(input, url) {
-            return (url.clone(), suffix);
+            return (url.to_string(), suffix);
         }
     }
     (String::new(), String::new())
@@ -432,6 +436,32 @@ mod tests {
         assert_eq!(host_completion("speedtest", &m, &h).1, ".net");
         assert_eq!(host_completion("open", &m, &h).0, "https://open.spotify.com/");
         assert_eq!(host_completion("open", &m, &h).1, ".spotify.com");
+    }
+
+    #[test]
+    fn urutan_saran_bookmark_lalu_riwayat_terbaru() {
+        // Bookmark dulu (urutan asli), lalu riwayat terbaru lebih dulu; duplikat dilewati.
+        let m = vec![
+            Bookmark { url: "https://b1.example/".into(), title: "Target satu".into() },
+            Bookmark { url: "https://b2.example/".into(), title: "Lain".into() },
+            Bookmark { url: "https://b3.example/target".into(), title: "Target dua".into() },
+        ];
+        let h = vec![
+            Visit { url: "https://h1.example/target".into(), title: "Lama".into(), time: 1 },
+            Visit { url: "https://b1.example/".into(), title: "Target satu".into(), time: 2 },
+            Visit { url: "https://h3.example/target".into(), title: "Baru".into(), time: 3 },
+        ];
+        let got: Vec<String> = suggest("target", &m, &h, 7).into_iter().map(|b| b.url).collect();
+        assert_eq!(got, ["https://b1.example/", "https://b3.example/target", "https://h3.example/target", "https://h1.example/target"]);
+        // Pencarian host: bookmark dulu, lalu riwayat terbaru.
+        let hc = host_completion("b1", &m, &h);
+        assert_eq!(hc.0, "https://b1.example/");
+        // Duplikat URL tidak mengubah urutan hasil.
+        let dup = vec![
+            Visit { url: "https://dup.example/".into(), title: "D".into(), time: 1 },
+            Visit { url: "https://dup.example/".into(), title: "D".into(), time: 2 },
+        ];
+        assert_eq!(host_completion("dup", &[], &dup).0, "https://dup.example/");
     }
 
     #[test]
