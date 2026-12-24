@@ -363,6 +363,15 @@ impl App {
 
     // ---- gambar utama ----
 
+    /// Ambil surface dari cache bila ukurannya sama, buat baru bila berbeda.
+    /// Menghindari CreateCompatibleBitmap/DeleteObject setiap frame.
+    fn reuse_surface(cache: &mut Option<Surface>, dc: HDC, w: i32, h: i32) -> Surface {
+        match cache.take() {
+            Some(s) if s.w == w && s.h == h => s,
+            _ => Surface::new(dc, w, h),
+        }
+    }
+
     pub fn paint(&mut self, dc: HDC) {
         let mut r = RECT::default();
         let _ = unsafe { GetClientRect(self.hwnd, &mut r) };
@@ -370,10 +379,11 @@ impl App {
             return;
         }
         if self.intro.is_some() {
-            let buf = Surface::new(dc, r.right, r.bottom);
+            let buf = Self::reuse_surface(&mut self.frame, dc, r.right, r.bottom);
             self.hits.clear();
             self.paint_intro(&buf);
             buf.copy_to(dc, 0, 0);
+            self.frame = Some(buf);
             return;
         }
         let web = self.tabs[self.active].shown;
@@ -382,14 +392,14 @@ impl App {
         if h == 0 {
             return;
         }
-        let buf = Surface::new(dc, r.right, h);
+        let buf = Self::reuse_surface(&mut self.frame, dc, r.right, h);
         self.hits.clear();
         let side = self.content.left;
         if !web {
             self.scroll_max = 0;
             // Halaman selalu digambar mulai dari kiri nol, lalu digeser ke kanan bar tab samping.
             let real = self.content;
-            let part = (side > 0).then(|| Surface::new(dc, real.right - side, h));
+            let mut part = (side > 0).then(|| Self::reuse_surface(&mut self.side_frame, dc, real.right - side, h));
             let whole = &buf;
             let buf = part.as_ref().unwrap_or(whole);
             self.content = RECT { left: 0, right: real.right - side, ..real };
@@ -414,9 +424,10 @@ impl App {
                 _ => self.paint_list(buf),
             }
             self.content = real;
-            if let Some(p) = &part {
+            if let Some(p) = part.take() {
                 self.hits.iter_mut().for_each(|(r, _)| (r.left, r.right) = (r.left + side, r.right + side));
                 p.copy_to(whole.dc, side, 0);
+                self.side_frame = Some(p);
             }
         }
         if top > 0 {
@@ -425,11 +436,13 @@ impl App {
             self.paint_chrome(&buf, r.right);
         }
         if side > 0 {
-            let bar = Surface::new(dc, side, r.bottom - top);
+            let bar = Self::reuse_surface(&mut self.bar_frame, dc, side, r.bottom - top);
             self.paint_side(&bar, top);
             bar.copy_to(if web { dc } else { buf.dc }, 0, top);
+            self.bar_frame = Some(bar);
         }
         buf.copy_to(dc, 0, 0);
+        self.frame = Some(buf);
         if self.scroll > self.scroll_max {
             // Isi halaman memendek (baris dihapus, jendela membesar): gambar ulang pada posisi yang sah.
             self.scroll = self.scroll_max;

@@ -533,6 +533,12 @@ pub struct App {
     user_full: bool,
     windowed: Option<(isize, WINDOWPLACEMENT)>,
     wall: Option<(String, Surface)>,
+    /// Surface gambar utama yang dipakai ulang selama ukurannya tidak berubah.
+    frame: Option<Surface>,
+    /// Surface untuk bar tab samping, dipakai ulang dengan cara yang sama.
+    side_frame: Option<Surface>,
+    /// Surface untuk bar tab samping yang digambar di atas konten.
+    bar_frame: Option<Surface>,
     painting: Option<std::sync::mpsc::Receiver<Painted>>,
     mem: Vec<(String, u64)>,
     minute: u16,
@@ -720,6 +726,9 @@ impl App {
             user_full: false,
             windowed: None,
             wall: None,
+            frame: None,
+            side_frame: None,
+            bar_frame: None,
             painting: None,
             mem: vec![],
             minute: 99,
@@ -2734,7 +2743,7 @@ mod tests {
             fav_bytes: HashMap::new(), groups: vec![], modals: vec![], dpi: 96, fonts: Fonts::new(96), dark: true,
             edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, scroll: 0,
             typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), completion_target: String::new(), completion_off: false, last_typed: String::new(), last_all: String::new(), log_source: None, log_capturing: false, minimized: false,
-            page_full: false, user_full: false, windowed: None, wall: None, painting: None, mem: vec![],
+            page_full: false, user_full: false, windowed: None, wall: None, frame: None, side_frame: None, bar_frame: None, painting: None, mem: vec![],
             minute: 99, content: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
             tog: [0.0; 6], side_scroll: 0, offer_w: 0, side_seen: 0, place: None, is_default: false, spin: 0.0,
             anim_ms: 0, section: 0, scroll_max: 0, thumbs: vec![], own_thumb: None, doused: None, lava: 0,
