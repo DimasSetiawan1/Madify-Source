@@ -462,8 +462,9 @@ impl View {
         unsafe {
             let set: ICoreWebView2Settings2 = self.web.Settings()?.cast()?;
             set.SetIsBuiltInErrorPageEnabled(false)?; // diganti halaman galat Madify
-            let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
-            set.SetUserAgent(&HSTRING::from(ua))?;
+            let (chrome_full, major) = chrome_version(version());
+            let ua = format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36");
+            set.SetUserAgent(&HSTRING::from(ua.as_str()))?;
             let list = |engine: &str, own: &str, other: &str| {
                 serde_json::json!([
                     { "brand": "Chromium", "version": engine },
@@ -471,9 +472,7 @@ impl View {
                     { "brand": "Not_A Brand", "version": other },
                 ])
             };
-            const CHROME_FULL: &str = "159.0.0.0";
-            const CHROME_MAJOR: &str = "159";
-            let fix = BRANDS_JS.replace("$FULL", CHROME_FULL).replace("$MAJOR", CHROME_MAJOR);
+            let fix = BRANDS_JS.replace("$FULL", chrome_full).replace("$MAJOR", major);
             let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
             self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(fix), &done)?;
             // Chrome Web Store: buang rayuan "pindah ke Chrome" supaya alur Madify yang tampil.
@@ -487,8 +486,8 @@ impl View {
             let meta = serde_json::json!({
                 "userAgent": ua,
                 "userAgentMetadata": {
-                    "brands": list(CHROME_MAJOR, CHROME_MAJOR, "99"),
-                    "fullVersionList": list(CHROME_FULL, CHROME_FULL, "99.0.0.0"),
+                    "brands": list(major, major, "99"),
+                    "fullVersionList": list(chrome_full, chrome_full, "99.0.0.0"),
                     "platform": "Windows",
                     "platformVersion": platform_version(),
                     "architecture": if cfg!(target_arch = "aarch64") { "arm" } else { "x86" },
@@ -870,6 +869,12 @@ pub fn version() -> &'static str {
     V.get_or_init(|| read(|p| unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), p) }))
 }
 
+fn chrome_version(runtime: &str) -> (&str, &str) {
+    let full = runtime.split_whitespace().next().unwrap_or("0.0.0.0");
+    let major = full.split('.').next().unwrap_or("0");
+    (full, major)
+}
+
 fn private_bytes(pid: u32) -> Option<u64> {
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
@@ -953,5 +958,13 @@ mod tests {
         assert_eq!(devtools_log_line(r#"{"type":"warn","args":[{"value":"careful"},{"description":"object"}]}"#, false).as_deref(), Some("warn: careful object"));
         assert_eq!(devtools_log_line(r#"{"exceptionDetails":{"text":"Uncaught","url":"https://example.test/a.js","lineNumber":4}}"#, true).as_deref(), Some("Error: Uncaught — https://example.test/a.js:5"));
         assert!(devtools_log_line("not json", false).is_none());
+    }
+
+    #[test]
+    fn chrome_identity_uses_runtime_version_parts() {
+        let (full, major) = chrome_version("134.0.6998.89 beta");
+        assert_eq!(major, "134");
+        assert_eq!(full, "134.0.6998.89");
+        assert_eq!(format!("Chrome/{major}.0.0.0"), "Chrome/134.0.0.0");
     }
 }
