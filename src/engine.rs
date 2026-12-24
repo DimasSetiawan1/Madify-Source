@@ -28,24 +28,6 @@ pub const POP_ID: u64 = u64::MAX;
 pub type Env = ICoreWebView2Environment;
 type Res<T> = windows::core::Result<T>;
 
-fn devtools_log_line(json: &str, exception: bool) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    let line = if exception {
-        let details = value.get("exceptionDetails")?;
-        let text = details.get("exception").and_then(|v| v.get("description")).and_then(serde_json::Value::as_str)
-            .or_else(|| details.get("text").and_then(serde_json::Value::as_str))?;
-        let url = details.get("url").and_then(serde_json::Value::as_str).unwrap_or("");
-        let number = details.get("lineNumber").and_then(serde_json::Value::as_i64).map(|n| n + 1);
-        format!("Error: {}{}{}", text, if url.is_empty() { "".into() } else { format!(" — {}", url) }, number.map_or(String::new(), |n| format!(":{}", n)))
-    } else {
-        let call = value.get("args")?.as_array()?;
-        let kind = value.get("type").and_then(serde_json::Value::as_str).unwrap_or("log");
-        let values: Vec<&str> = call.iter().filter_map(|v| v.get("value").and_then(serde_json::Value::as_str).or_else(|| v.get("description").and_then(serde_json::Value::as_str))).collect();
-        format!("{}: {}", kind, values.join(" "))
-    };
-    Some(line.chars().take(1000).collect())
-}
-
 fn read(f: impl FnOnce(*mut PWSTR) -> Res<()>) -> String {
     let mut p = PWSTR::null();
     if f(&mut p).is_ok() {
@@ -258,25 +240,6 @@ impl View {
                 })),
                 t,
             )?;
-            for (name, exception) in [
-                ("Runtime.consoleAPICalled", false),
-                ("Runtime.exceptionThrown", true),
-            ] {
-                let receiver = web.GetDevToolsProtocolEventReceiver(&HSTRING::from(name))?;
-                let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
-                    if let Some(args) = args {
-                        let mut json = PWSTR::null();
-                        if args.ParameterObjectAsJson(&mut json).is_ok() {
-                            let payload = take_pwstr(json);
-                            if let Some(line) = devtools_log_line(&payload, exception) {
-                                post(Ev::Log(id, line));
-                            }
-                        }
-                    }
-                    Ok(())
-                }));
-                receiver.add_DevToolsProtocolEventReceived(&handler, t)?;
-            }
             web.add_ContainsFullScreenElementChanged(
                 &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |w, _| {
                     if let Some(w) = w {
@@ -525,16 +488,6 @@ impl View {
     }
     pub fn stop(&self) {
         let _ = unsafe { self.web.Stop() };
-    }
-    pub fn runtime(&self, enabled: bool) {
-        let method = if enabled { "Runtime.enable" } else { "Runtime.disable" };
-        let _ = unsafe {
-            self.web.CallDevToolsProtocolMethod(
-                &HSTRING::from(method),
-                &HSTRING::from("{}"),
-                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
-            )
-        };
     }
     pub fn bounds(&self, r: RECT) {
         let _ = unsafe { self.ctl.SetBounds(r) };
@@ -956,13 +909,6 @@ mod tests {
             assert!(STOREFIX.contains(bad), "STOREFIX tidak memuat {bad:?}");
         }
 
-    }
-
-    #[test]
-    fn devtools_logs_parse_console_and_exception() {
-        assert_eq!(devtools_log_line(r#"{"type":"warn","args":[{"value":"careful"},{"description":"object"}]}"#, false).as_deref(), Some("warn: careful object"));
-        assert_eq!(devtools_log_line(r#"{"exceptionDetails":{"text":"Uncaught","url":"https://example.test/a.js","lineNumber":4}}"#, true).as_deref(), Some("Error: Uncaught — https://example.test/a.js:5"));
-        assert!(devtools_log_line("not json", false).is_none());
     }
 
     #[test]

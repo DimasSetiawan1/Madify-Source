@@ -4,7 +4,6 @@ Riwayat|History|Historial|历史记录
 Bookmark|Bookmarks|Marcadores|书签
 Pengaturan|Settings|Ajustes|设置
 Pemakaian memori|Memory usage|Uso de memoria|内存占用
-Log konsol|Console log|Registro de consola|控制台日志
 Unduhan|Downloads|Descargas|下载
 Tampilan|Appearance|Apariencia|外观
 Wallpaper, warna, dan tema|Themes, wallpaper, and colors|Temas, fondo y colores|主题、壁纸与颜色
@@ -126,8 +125,6 @@ Putar|Play|Ver|播放
 Total {} MB  ·  diperbarui otomatis|Total {} MB  ·  updates by itself|Total {} MB  ·  se actualiza solo|共 {} MB  ·  自动更新
 Hapus semua|Clear all|Borrar todo|全部清除
 Belum ada riwayat|No history yet|Aún no hay historial|暂无历史记录
-{} pesan pada tab ini|{} messages on this tab|{} mensajes en esta pestaña|此标签页有 {} 条消息
-Belum ada pesan konsol pada tab ini.|No console messages on this tab.|No hay mensajes de consola en esta pestaña.|此标签页没有控制台消息。
 Belum ada bookmark. Klik bintang di kotak alamat untuk menambah.|No bookmarks yet. Click the star in the address bar to add one.|Aún no hay marcadores. Haz clic en la estrella para añadir uno.|暂无书签。点击地址栏中的星标即可添加。
 {} MB terpakai  ·  {} tab, {} tidur|{} MB used  ·  {} tabs, {} asleep|{} MB en uso  ·  {} pestañas, {} dormidas|已用 {} MB  ·  {} 个标签页，{} 个休眠
 Privat|Private|Privada|隐私

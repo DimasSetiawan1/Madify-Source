@@ -106,7 +106,6 @@ impl App {
                         cmd("\u{E749}", "Cetak", "Ctrl+P", Cmd::Print),
                         sep(),
                         cmd("\u{E950}", "Pemakaian memori", "", Cmd::Memory),
-                        cmd("\u{E756}", "Log konsol", "", Cmd::Logs),
                         item("\u{E771}", "Tema", "", Some(Ev::Section(0))),
                         cmd("\u{E713}", "Pengaturan", "", Cmd::Settings),
                         cmd("\u{E7E8}", "Keluar", "", Cmd::Quit),

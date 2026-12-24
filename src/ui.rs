@@ -408,7 +408,6 @@ impl App {
                 Page::Settings => self.paint_settings(buf),
                 Page::Downloads => self.paint_downloads(buf),
                 Page::Extensions => self.paint_exts(buf),
-                Page::Logs => self.paint_list(buf),
                 Page::Web if self.tabs[self.active].err.is_some() => {
                     let (t, u) = self.tabs[self.active].err.unwrap_or_default();
                     self.paint_error(&Canvas::new(buf.dc), t, u);
