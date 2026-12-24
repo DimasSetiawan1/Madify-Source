@@ -14,17 +14,10 @@ impl App {
     /// Siapkan bitmap wallpaper. Tema bawaan dilukis di thread lain supaya antarmuka tidak tersendat.
     pub(in super::super) fn prepare_wall(&mut self, dc: HDC, w: i32, h: i32) {
         let key = self.wall_key();
-        if self
-            .wall
-            .as_ref()
-            .is_some_and(|(k, s)| *k == key && s.w == w && s.h == h)
-        {
+        if self.wall.as_ref().is_some_and(|(k, s)| *k == key && s.w == w && s.h == h) {
             return;
         }
-        if let Some(i) = key
-            .strip_prefix("file:")
-            .and_then(|n| Image::from_file(&self.dir.join(n)))
-        {
+        if let Some(i) = key.strip_prefix("file:").and_then(|n| Image::from_file(&self.dir.join(n))) {
             let sf = Surface::new(dc, w, h);
             let c = Canvas::new(sf.dc);
             c.cover(&i, w, h);
@@ -32,16 +25,8 @@ impl App {
             drop(c);
             self.wall = Some((key, sf));
         } else if self.painting.is_none() {
-            let mut p = key
-                .strip_prefix("tema:")
-                .unwrap_or("0")
-                .split('|')
-                .map(|n| n.parse::<usize>().unwrap_or(0));
-            let (n, heat, phase) = (
-                p.next().unwrap_or(0),
-                p.next().unwrap_or(2),
-                p.next().unwrap_or(3),
-            );
+            let mut p = key.strip_prefix("tema:").unwrap_or("0").split('|').map(|n| n.parse::<usize>().unwrap_or(0));
+            let (n, heat, phase) = (p.next().unwrap_or(0), p.next().unwrap_or(2), p.next().unwrap_or(3));
             if self.wall.is_none() {
                 // Versi seperdelapan ukuran, siap dalam sekejap, supaya tidak ada layar kosong.
                 let (sw, sh) = ((w / 8).max(1), (h / 8).max(1));
@@ -54,17 +39,13 @@ impl App {
             std::thread::spawn(move || {
                 let px = scene::render(n, heat as f32 / 4.0, phase, w as usize, h as usize);
                 let _ = tx.send((key, w, h, px));
-                let _ =
-                    unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_SCENE, WPARAM(0), LPARAM(0)) };
+                let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_SCENE, WPARAM(0), LPARAM(0)) };
             });
         }
     }
 
     pub(in super::super) fn paint_home(&mut self, buf: &Surface) {
-        let (w, h) = (
-            self.content.right.max(1),
-            (self.content.bottom - self.content.top).max(1),
-        );
+        let (w, h) = (self.content.right.max(1), (self.content.bottom - self.content.top).max(1));
         let top = self.content.top;
         self.prepare_wall(buf.dc, w, h);
         let c = Canvas::new(buf.dc);
@@ -79,17 +60,7 @@ impl App {
         // Teks dengan bayangan supaya terbaca di atas wallpaper apa pun.
         let shadow = |t: &str, r: RECT, f: &Font| {
             let d = s(1);
-            c.text(
-                t,
-                &RECT {
-                    top: r.top + d,
-                    bottom: r.bottom + d,
-                    ..r
-                },
-                f,
-                0x140a18,
-                CENTER,
-            );
+            c.text(t, &RECT { top: r.top + d, bottom: r.bottom + d, ..r }, f, 0x140a18, CENTER);
             c.text(t, &r, f, 0xffffff, CENTER);
         };
         let t = unsafe { GetLocalTime() };
@@ -98,10 +69,7 @@ impl App {
         let line = match burn {
             Some(end) => {
                 let left = end.saturating_duration_since(Instant::now()).as_secs();
-                trf(
-                    "Tab Bara  ·  hangus dalam {} menit  ·  tanpa riwayat",
-                    &[&left.div_ceil(60)],
-                )
+                trf("Tab Bara  ·  hangus dalam {} menit  ·  tanpa riwayat", &[&left.div_ceil(60)])
             }
             None => {
                 let hello = match t.wHour {
@@ -116,38 +84,19 @@ impl App {
                 }
             }
         };
-        shadow(
-            &format!("{:02}:{:02}", t.wHour, t.wMinute),
-            rect(0, y, w, s(112)),
-            &self.fonts.clock,
-        );
+        shadow(&format!("{:02}:{:02}", t.wHour, t.wMinute), rect(0, y, w, s(112)), &self.fonts.clock);
         shadow(&line, rect(0, y + s(112), w, s(26)), &self.fonts.bold);
 
         let bw = s(600).min(w - s(40));
         let b = rect((w - bw) / 2, y + s(164), bw, s(56));
         let v = self.glow(Hit::Omni);
         let al = |lo: f32, hi: f32| ((lo + (hi - lo) * v) as u32) << 24;
-        c.round2(
-            &inset(&b, -s(6)),
-            s(34),
-            al(0.0, 70.0) | ga & 0xffffff,
-            al(0.0, 70.0) | gb & 0xffffff,
-        );
-        c.round(
-            &rect(b.left - s(3), b.top + s(3), bw + s(6), s(59)),
-            s(30),
-            0x40000000,
-        );
+        c.round2(&inset(&b, -s(6)), s(34), al(0.0, 70.0) | ga & 0xffffff, al(0.0, 70.0) | gb & 0xffffff);
+        c.round(&rect(b.left - s(3), b.top + s(3), bw + s(6), s(59)), s(30), 0x40000000);
         c.round2(&inset(&b, -s(2)), s(30), op(ga), op(gb));
         c.round(&b, s(28), 0xf21a1522);
         c.logo(b.left + s(17), b.top + s(14), s(27));
-        c.text(
-            tr("Cari di web atau ketik alamat"),
-            &rect(b.left + s(58), b.top, bw - s(120), s(56)),
-            &self.fonts.bold,
-            lerp(0xb9b1c8, 0xffffff, v),
-            LEFT,
-        );
+        c.text(tr("Cari di web atau ketik alamat"), &rect(b.left + s(58), b.top, bw - s(120), s(56)), &self.fonts.bold, lerp(0xb9b1c8, 0xffffff, v), LEFT);
         let go = rect(b.right - s(48), b.top + s(8), s(40), s(40));
         c.round2(&go, s(20), ga, gb);
         c.text("\u{E721}", &go, &self.fonts.icon, 0xffffff, CENTER);
@@ -159,49 +108,23 @@ impl App {
             let row = i / per;
             let cols = per.min(n - row * per) as i32;
             let x = (w - cols * s(108)) / 2 + (i % per) as i32 * s(108);
-            let r = rect(
-                x + s(4),
-                b.bottom + s(28) + row as i32 * s(108),
-                s(100),
-                s(100),
-            );
+            let r = rect(x + s(4), b.bottom + s(28) + row as i32 * s(108), s(100), s(100));
             if r.bottom > top + h {
                 break;
             }
             let v = self.glow(Hit::Mark(i));
             let lift = (s(4) as f32 * v) as i32;
             let tile = rect(x + s(22), r.top + s(6) - lift, s(64), s(64));
-            c.round(
-                &rect(tile.left, tile.top + s(4) + lift, s(64), s(64)),
-                s(20),
-                0x40000000,
-            );
+            c.round(&rect(tile.left, tile.top + s(4) + lift, s(64), s(64)), s(20), 0x40000000);
             c.round(&inset(&tile, -1), s(21), 0x40ffffff);
             if v > 0.0 {
                 let a = ((v * 255.0) as u32) << 24;
-                c.round2(
-                    &inset(&tile, -s(2)),
-                    s(22),
-                    a | ga & 0xffffff,
-                    a | gb & 0xffffff,
-                );
+                c.round2(&inset(&tile, -s(2)), s(22), a | ga & 0xffffff, a | gb & 0xffffff);
             }
             c.round(&tile, s(20), 0xe61a1522);
             let m = &self.marks[i];
-            self.badge(
-                &c,
-                &m.url,
-                &m.title,
-                tile.left + s(17),
-                tile.top + s(17),
-                s(30),
-                self.icons.get(host_of(&m.url)),
-            );
-            shadow(
-                &m.title,
-                rect(x + s(4), r.top + s(74), s(100), s(22)),
-                &self.fonts.small,
-            );
+            self.badge(&c, &m.url, &m.title, tile.left + s(17), tile.top + s(17), s(30), self.icons.get(host_of(&m.url)));
+            shadow(&m.title, rect(x + s(4), r.top + s(74), s(100), s(22)), &self.fonts.small);
             self.hits.push((r, Hit::Mark(i)));
         }
 
@@ -209,14 +132,9 @@ impl App {
         let by = top + h - s(52);
         let mut x = s(16);
         let count = engine::BLOCK_COUNT.get();
-        let mut chips: Vec<(&str, String, Hit)> =
-            vec![("\u{ECAD}", tr("Tab Bara").into(), Hit::Burn)];
+        let mut chips: Vec<(&str, String, Hit)> = vec![("\u{ECAD}", tr("Tab Bara").into(), Hit::Burn)];
         if count > 0 {
-            chips.push((
-                "\u{EA18}",
-                trf("{} iklan dan pelacak diblokir", &[&count]),
-                Hit::Shield,
-            ));
+            chips.push(("\u{EA18}", trf("{} iklan dan pelacak diblokir", &[&count]), Hit::Shield));
         }
         chips.push(("\u{E790}", tr("Wallpaper").into(), Hit::Wall));
         for (g, text, hit) in chips {
@@ -230,28 +148,11 @@ impl App {
             c.round(&inset(&r, -1), s(20), 0x38ffffff);
             if v > 0.0 {
                 let a = ((v * 255.0) as u32) << 24;
-                c.round2(
-                    &inset(&r, -s(2)),
-                    s(21),
-                    a | ga & 0xffffff,
-                    a | gb & 0xffffff,
-                );
+                c.round2(&inset(&r, -s(2)), s(21), a | ga & 0xffffff, a | gb & 0xffffff);
             }
             c.round(&r, self.rs(R_BTN), 0xd9140f1c);
-            c.text(
-                g,
-                &rect(r.left + s(14), r.top, s(20), s(38)),
-                &self.fonts.icon,
-                gb & 0xffffff,
-                CENTER,
-            );
-            c.text(
-                &text,
-                &rect(r.left + s(40), r.top, tw + s(6), s(38)),
-                &self.fonts.semi,
-                0xffffff,
-                LEFT,
-            );
+            c.text(g, &rect(r.left + s(14), r.top, s(20), s(38)), &self.fonts.icon, gb & 0xffffff, CENTER);
+            c.text(&text, &rect(r.left + s(40), r.top, tw + s(6), s(38)), &self.fonts.semi, 0xffffff, LEFT);
             self.hits.push((r, hit));
             x += cw + s(10);
         }
@@ -261,27 +162,13 @@ impl App {
     pub(in super::super) fn make_thumbs(&mut self, dc: HDC, w: i32, h: i32) {
         if self.thumbs.first().is_none_or(|t| t.w != w || t.h != h) {
             self.thumbs = (0..scene::NAMES.len())
-                .map(|i| {
-                    Surface::from_pixels(
-                        dc,
-                        &scene::render(i, 0.5, 3, w as usize, h as usize),
-                        w,
-                        h,
-                    )
-                })
+                .map(|i| Surface::from_pixels(dc, &scene::render(i, 0.5, 3, w as usize, h as usize), w, h))
                 .collect();
         }
     }
 
     /// Satu kotak wallpaper; indeks setelah tema terakhir berarti gambar sendiri. `bg` = warna di belakangnya.
-    pub(in super::super) fn wall_tile(
-        &mut self,
-        c: &Canvas,
-        buf: &Surface,
-        r: RECT,
-        i: usize,
-        bg: u32,
-    ) {
+    pub(in super::super) fn wall_tile(&mut self, c: &Canvas, buf: &Surface, r: RECT, i: usize, bg: u32) {
         let k = self.col();
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
@@ -290,11 +177,7 @@ impl App {
         let hit = Hit::Set(WALL, i as u8);
         let last = i == scene::NAMES.len();
         let own = self.set.wallpaper.starts_with("file:");
-        let on = if last {
-            own
-        } else {
-            self.set.wallpaper == format!("tema:{i}")
-        };
+        let on = if last { own } else { self.set.wallpaper == format!("tema:{i}") };
         let g = self.glow(hit);
         if last && !own {
             c.fill(&r, k.page);
@@ -314,37 +197,10 @@ impl App {
             c.text("\u{E73E}", &b, &self.fonts.tiny, 0xffffff, CENTER);
         } else if g > 0.0 {
             let a = ((g * 255.0) as u32) << 24;
-            c.ring(
-                &inset(&r, -s(2)),
-                s(16),
-                s(2),
-                a | ga & 0xffffff,
-                a | gb & 0xffffff,
-            );
+            c.ring(&inset(&r, -s(2)), s(16), s(2), a | ga & 0xffffff, a | gb & 0xffffff);
         }
-        let name = if last {
-            "Gambar sendiri"
-        } else {
-            scene::NAMES[i]
-        };
-        c.text(
-            tr(name),
-            &rect(
-                r.left + s(4),
-                r.bottom + s(5),
-                r.right - r.left - s(8),
-                s(24),
-            ),
-            &self.fonts.semi,
-            if on { ac } else { lerp(k.dim, k.text, g) },
-            LEFT,
-        );
-        self.hits.push((
-            RECT {
-                bottom: r.bottom + s(28),
-                ..r
-            },
-            hit,
-        ));
+        let name = if last { "Gambar sendiri" } else { scene::NAMES[i] };
+        c.text(tr(name), &rect(r.left + s(4), r.bottom + s(5), r.right - r.left - s(8), s(24)), &self.fonts.semi, if on { ac } else { lerp(k.dim, k.text, g) }, LEFT);
+        self.hits.push((RECT { bottom: r.bottom + s(28), ..r }, hit));
     }
 }

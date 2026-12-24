@@ -14,40 +14,25 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn new() -> Self {
-        Self {
-            news: None,
-            fetching: false,
-            upd: None,
-            asked: None,
-        }
+        Self { news: None, fetching: false, upd: None, asked: None }
     }
 
-    pub(super) fn update_job(
-        &mut self,
-        hwnd: isize,
-        f: impl FnOnce() -> Option<Msg> + Send + 'static,
-    ) {
+    pub(super) fn update_job(&mut self, hwnd: isize, f: impl FnOnce() -> Option<Msg> + Send + 'static) {
         let (tx, rx) = std::sync::mpsc::channel();
         self.upd = Some(rx);
         std::thread::spawn(move || {
             if let Some(m) = f() {
                 let _ = tx.send(m);
-                let _ = unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                        Some(windows::Win32::Foundation::HWND(hwnd as _)),
-                        crate::app::WM_UPDATE,
-                        windows::Win32::Foundation::WPARAM(0),
-                        windows::Win32::Foundation::LPARAM(0),
-                    )
-                };
+                let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    Some(windows::Win32::Foundation::HWND(hwnd as _)), crate::app::WM_UPDATE,
+                    windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0),
+                ) };
             }
         });
     }
 
     pub(super) fn ask(&mut self, private: bool, enabled: bool) -> bool {
-        let due = self
-            .asked
-            .is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600));
+        let due = self.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600));
         if private || !enabled || !due || self.fetching || crate::store::package().is_some() {
             return false;
         }
@@ -82,10 +67,7 @@ pub fn source() -> Option<(String, String)> {
     }
     let repo = env!("CARGO_PKG_REPOSITORY").trim_end_matches('/');
     let path = repo.strip_prefix("https://github.com/")?;
-    Some((
-        format!("https://api.github.com/repos/{path}/releases/latest"),
-        format!("{repo}/releases/download/"),
-    ))
+    Some((format!("https://api.github.com/repos/{path}/releases/latest"), format!("{repo}/releases/download/")))
 }
 
 fn numbers(v: &str) -> Option<[u32; 3]> {
@@ -112,21 +94,11 @@ pub fn check(api: &str, trusted: &str) -> Option<News> {
     if !newer(tag, env!("CARGO_PKG_VERSION")) {
         return None;
     }
-    let a = v
-        .get("assets")?
-        .as_array()?
-        .iter()
-        .find(|a| a.get("name").and_then(|n| n.as_str()) == Some(SETUP))?;
+    let a = v.get("assets")?.as_array()?.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(SETUP))?;
     let url = a.get("browser_download_url")?.as_str()?;
     let sha = a.get("digest")?.as_str()?.strip_prefix("sha256:")?;
-    let ok = url
-        .to_ascii_lowercase()
-        .starts_with(&trusted.to_ascii_lowercase());
-    ok.then(|| News {
-        version: tag.trim_start_matches(['v', 'V']).into(),
-        url: url.into(),
-        sha: sha.to_ascii_lowercase(),
-    })
+    let ok = url.to_ascii_lowercase().starts_with(&trusted.to_ascii_lowercase());
+    ok.then(|| News { version: tag.trim_start_matches(['v', 'V']).into(), url: url.into(), sha: sha.to_ascii_lowercase() })
 }
 
 /// Unduh installer ke `dir`. Berkas yang sidiknya tidak cocok tidak pernah ditulis.

@@ -13,26 +13,10 @@ impl App {
         for (i, b) in self.sugg.iter().enumerate() {
             let y = i as i32 * h;
             if i as i32 == self.sugg_sel {
-                c.round(
-                    &rect(self.s(4), y + self.s(2), r.right - self.s(8), h - self.s(4)),
-                    self.s(8),
-                    op(k.hover),
-                );
-                c.round(
-                    &rect(0, y + self.s(4), self.s(4), h - self.s(8)),
-                    self.s(2),
-                    k.text,
-                );
+                c.round(&rect(self.s(4), y + self.s(2), r.right - self.s(8), h - self.s(4)), self.s(8), op(k.hover));
+                c.round(&rect(0, y + self.s(4), self.s(4), h - self.s(8)), self.s(2), k.text);
             }
-            self.badge(
-                &c,
-                &b.url,
-                &b.title,
-                self.s(12),
-                y + self.s(12),
-                self.s(16),
-                self.icons.get(host_of(&b.url)),
-            );
+            self.badge(&c, &b.url, &b.title, self.s(12), y + self.s(12), self.s(16), self.icons.get(host_of(&b.url)));
             let x = self.s(38);
             let w = r.right - x - self.s(10);
             let title = if b.title.is_empty() { &b.url } else { &b.title };
@@ -43,29 +27,10 @@ impl App {
             let title_right = (host_x - gap - self.s(8)).max(x);
             let mut title_rect = rect(x, y, title_right - x, h);
             let mut title_text: Vec<u16> = title.encode_utf16().collect();
-            unsafe {
-                DrawTextW(
-                    c.dc,
-                    &mut title_text,
-                    &mut title_rect,
-                    DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
-                );
-            }
+            unsafe { DrawTextW(c.dc, &mut title_text, &mut title_rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX); }
             let dash_x = title_right + self.s(4);
-            c.text(
-                "-",
-                &rect(dash_x, y, self.s(8), h),
-                &self.fonts.ui,
-                k.dim,
-                LEFT,
-            );
-            c.text(
-                host,
-                &rect(host_x, y, host_w, h),
-                &self.fonts.ui,
-                k.text,
-                LEFT,
-            );
+            c.text("-", &rect(dash_x, y, self.s(8), h), &self.fonts.ui, k.dim, LEFT);
+            c.text(host, &rect(host_x, y, host_w, h), &self.fonts.ui, k.text, LEFT);
         }
         buf.copy_to(dc, 0, 0);
     }
@@ -75,30 +40,9 @@ impl App {
     /// Ubah permintaan menu/dialog menjadi jendela buatan sendiri; sisanya dikembalikan ke antrean.
     pub(in super::super) fn flush_modals(&mut self) {
         for m in std::mem::take(&mut self.modals) {
-            let item = |glyph, text: &str, key, ev| Item {
-                look: Look::Row,
-                glyph,
-                text: tr(text).into(),
-                key,
-                on: false,
-                ev,
-            };
-            let cmd = |glyph, text: &str, key, c| Item {
-                look: Look::Row,
-                glyph,
-                text: tr(text).into(),
-                key,
-                on: false,
-                ev: Some(Ev::Cmd(c)),
-            };
-            let sep = || Item {
-                look: Look::Row,
-                glyph: "",
-                text: String::new(),
-                key: "",
-                on: false,
-                ev: None,
-            };
+            let item = |glyph, text: &str, key, ev| Item { look: Look::Row, glyph, text: tr(text).into(), key, on: false, ev };
+            let cmd = |glyph, text: &str, key, c| Item { look: Look::Row, glyph, text: tr(text).into(), key, on: false, ev: Some(Ev::Cmd(c)) };
+            let sep = || Item { look: Look::Row, glyph: "", text: String::new(), key: "", on: false, ev: None };
             match m {
                 Modal::MainMenu => {
                     let asleep = self.tabs.iter().filter(|t| t.view.as_ref().is_some_and(|v| v.suspended)).count();
@@ -294,10 +238,7 @@ impl App {
 
     fn open_menu(&mut self, v: Vec<Item>, width: i32, tag: u8, anchor: Option<Hit>) {
         // Klik kedua pada tombol yang sama menutup menu, bukan membukanya lagi.
-        if self
-            .pop_closed
-            .is_some_and(|(t, at)| t == tag && at.elapsed() < Duration::from_millis(250))
-        {
+        if self.pop_closed.is_some_and(|(t, at)| t == tag && at.elapsed() < Duration::from_millis(250)) {
             self.pop_closed = None;
             return;
         }
@@ -308,24 +249,15 @@ impl App {
         unsafe {
             match a {
                 Some(r) => {
-                    p = POINT {
-                        x: r.right - w,
-                        y: r.bottom + self.s(6),
-                    };
+                    p = POINT { x: r.right - w, y: r.bottom + self.s(6) };
                     let _ = ClientToScreen(self.hwnd, &mut p);
                 }
                 None => {
                     let _ = GetCursorPos(&mut p);
                 }
             }
-            let mut mi = MONITORINFO {
-                cbSize: size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
-            let _ = GetMonitorInfoW(
-                MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST),
-                &mut mi,
-            );
+            let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
             let m = mi.rcWork;
             if p.y + h > m.bottom {
                 p.y = match a {
@@ -336,16 +268,7 @@ impl App {
             p.x = p.x.min(m.right - w).max(m.left);
             p.y = p.y.min(m.bottom - h).max(m.top);
         }
-        self.show_pop(
-            Pop {
-                kind: Kind::Menu(v),
-                sel: -1,
-                tag,
-                w,
-                h,
-            },
-            p,
-        );
+        self.show_pop(Pop { kind: Kind::Menu(v), sel: -1, tag, w, h }, p);
     }
 
     /// Letak setiap butir menu.
@@ -367,10 +290,7 @@ impl App {
                     (rect(s(6) + at * (cw + s(6)), y, cw, s(70)), s(78))
                 }
                 // tulisan "Zoom" di kiri, tombol-tombol di kanan
-                Look::Zoom => (
-                    rect(w - s(18) - (n - at) * s(54), y + s(7), s(52), s(30)),
-                    s(50),
-                ),
+                Look::Zoom => (rect(w - s(18) - (n - at) * s(54), y + s(7), s(52), s(30)), s(50)),
             };
             out.push(r);
             if at == n - 1 || it.look == Look::Row {
@@ -385,105 +305,49 @@ impl App {
         let (w, h) = (self.s(430), self.s(226));
         let mut r = RECT::default();
         let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
-        let p = POINT {
-            x: (r.left + r.right - w) / 2,
-            y: (r.top + r.bottom - h) / 2,
-        };
+        let p = POINT { x: (r.left + r.right - w) / 2, y: (r.top + r.bottom - h) / 2 };
         let inst = HINSTANCE(unsafe { GetWindowLongPtrW(self.menu, GWLP_HINSTANCE) } as *mut _);
         let mk = |y: i32| -> HWND {
             unsafe {
                 CreateWindowExW(
-                    WINDOW_EX_STYLE(0),
-                    w!("EDIT"),
-                    None,
+                    WINDOW_EX_STYLE(0), w!("EDIT"), None,
                     WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-                    self.s(20),
-                    y,
-                    w - self.s(40),
-                    self.s(30),
-                    Some(self.menu),
-                    None,
-                    Some(inst),
-                    None,
-                )
-                .unwrap_or_default()
+                    self.s(20), y, w - self.s(40), self.s(30),
+                    Some(self.menu), None, Some(inst), None,
+                ).unwrap_or_default()
             }
         };
         let (title, url) = (mk(self.s(50)), mk(self.s(120)));
         for e in [title, url] {
-            unsafe {
-                SendMessageW(
-                    e,
-                    WM_SETFONT,
-                    Some(WPARAM(self.fonts.ui.0 .0 as usize)),
-                    Some(LPARAM(1)),
-                );
-            }
+            unsafe { SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1))); }
         }
-        self.show_pop(
-            Pop {
-                kind: Kind::AddMark { title, url },
-                sel: 1,
-                tag: 0,
-                w,
-                h,
-            },
-            p,
-        );
+        self.show_pop(Pop { kind: Kind::AddMark { title, url }, sel: 1, tag: 0, w, h }, p);
         let _ = unsafe { SetFocus(Some(title)) };
     }
 
     /// Dialog ganti nama grup tab.
     pub(in super::super) fn open_rename(&mut self, group: u8) {
-        let Some(name) = self.groups.get(group as usize - 1).map(|g| g.name.clone()) else {
-            return;
-        };
+        let Some(name) = self.groups.get(group as usize - 1).map(|g| g.name.clone()) else { return };
         let (w, h) = (self.s(430), self.s(156));
         let mut r = RECT::default();
         let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
-        let p = POINT {
-            x: (r.left + r.right - w) / 2,
-            y: (r.top + r.bottom - h) / 2,
-        };
+        let p = POINT { x: (r.left + r.right - w) / 2, y: (r.top + r.bottom - h) / 2 };
         let inst = HINSTANCE(unsafe { GetWindowLongPtrW(self.menu, GWLP_HINSTANCE) } as *mut _);
         let edit = unsafe {
             CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                w!("EDIT"),
-                None,
+                WINDOW_EX_STYLE(0), w!("EDIT"), None,
                 WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-                self.s(20),
-                self.s(50),
-                w - self.s(40),
-                self.s(30),
-                Some(self.menu),
-                None,
-                Some(inst),
-                None,
-            )
-            .unwrap_or_default()
+                self.s(20), self.s(50), w - self.s(40), self.s(30),
+                Some(self.menu), None, Some(inst), None,
+            ).unwrap_or_default()
         };
         let hs = HSTRING::from(name);
         unsafe {
-            let _ = SendMessageW(
-                edit,
-                WM_SETFONT,
-                Some(WPARAM(self.fonts.ui.0 .0 as usize)),
-                Some(LPARAM(1)),
-            );
+            let _ = SendMessageW(edit, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1)));
             let _ = SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(hs.as_ptr() as isize)));
             let _ = SendMessageW(edit, 0x00B1, Some(WPARAM(0)), Some(LPARAM(-1)));
         }
-        self.show_pop(
-            Pop {
-                kind: Kind::Rename { edit, group },
-                sel: 1,
-                tag: 0,
-                w,
-                h,
-            },
-            p,
-        );
+        self.show_pop(Pop { kind: Kind::Rename { edit, group }, sel: 1, tag: 0, w, h }, p);
         let _ = unsafe { SetFocus(Some(edit)) };
     }
 
@@ -499,22 +363,10 @@ impl App {
         let h = self.s(112) + body.max(self.s(44));
         let mut r = RECT::default();
         let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
-        let p = POINT {
-            x: (r.left + r.right - w) / 2,
-            y: (r.top + r.bottom - h) / 2,
-        };
+        let p = POINT { x: (r.left + r.right - w) / 2, y: (r.top + r.bottom - h) / 2 };
         // Tindakan yang menghapus sesuatu: fokus awal ada di Batal.
         let sel = if cancel { 0 } else { 1 };
-        self.show_pop(
-            Pop {
-                kind: Kind::Ask(text, ok, ev, cancel),
-                sel,
-                tag: 0,
-                w,
-                h,
-            },
-            p,
-        );
+        self.show_pop(Pop { kind: Kind::Ask(text, ok, ev, cancel), sel, tag: 0, w, h }, p);
     }
 
     fn show_pop(&mut self, pop: Pop, p: POINT) {
@@ -557,10 +409,7 @@ impl App {
     fn ask_buttons(&self, p: &Pop) -> [RECT; 2] {
         let s = |v: i32| self.s(v);
         let y = p.h - s(56);
-        [
-            rect(p.w - s(20) - s(120) - s(10) - s(110), y, s(110), s(38)),
-            rect(p.w - s(20) - s(120), y, s(120), s(38)),
-        ]
+        [rect(p.w - s(20) - s(120) - s(10) - s(110), y, s(110), s(38)), rect(p.w - s(20) - s(120), y, s(120), s(38))]
     }
 
     fn pop_at(&self, x: i32, y: i32) -> i32 {
@@ -568,15 +417,11 @@ impl App {
         match &p.kind {
             Kind::Menu(v) => {
                 let rs = self.menu_rects(v, p.w);
-                (0..v.len())
-                    .find(|i| v[*i].ev.is_some() && hit(&rs[*i], x, y))
-                    .map_or(-1, |i| i as i32)
+                (0..v.len()).find(|i| v[*i].ev.is_some() && hit(&rs[*i], x, y)).map_or(-1, |i| i as i32)
             }
             Kind::Ask(.., cancel) => {
                 let b = self.ask_buttons(p);
-                (0..2)
-                    .find(|i| (*i == 1 || *cancel) && hit(&b[*i as usize], x, y))
-                    .unwrap_or(-1)
+                (0..2).find(|i| (*i == 1 || *cancel) && hit(&b[*i as usize], x, y)).unwrap_or(-1)
             }
             Kind::AddMark { .. } | Kind::Rename { .. } => {
                 let b = self.ask_buttons(p);
@@ -605,21 +450,13 @@ impl App {
     fn pop_choose(&mut self, at: i32) {
         // Tombol zoom boleh diklik berkali-kali: menunya tetap terbuka.
         if let Some(Kind::Menu(v)) = self.pop.as_ref().map(|p| &p.kind) {
-            if let Some(Item {
-                look: Look::Zoom,
-                ev: Some(Ev::Cmd(c)),
-                ..
-            }) = v.get(at as usize)
-            {
+            if let Some(Item { look: Look::Zoom, ev: Some(Ev::Cmd(c)), .. }) = v.get(at as usize) {
                 let c = *c;
                 self.command(c);
                 let t = &self.tabs[self.active];
                 let z = t.view.as_ref().map_or(1.0, |v| v.zoom_now());
                 if let Some(Kind::Menu(v)) = self.pop.as_mut().map(|p| &mut p.kind) {
-                    if let Some(i) = v
-                        .iter_mut()
-                        .find(|i| i.look == Look::Zoom && !i.text.is_empty())
-                    {
+                    if let Some(i) = v.iter_mut().find(|i| i.look == Look::Zoom && !i.text.is_empty()) {
                         i.text = format!("{:.0}%", z * 100.0);
                     }
                 }
@@ -633,11 +470,7 @@ impl App {
                 let (name, addr) = (win_text(te), win_text(ue));
                 if !addr.trim().is_empty() {
                     let u = store::resolve(addr.trim(), self.set.engine);
-                    let title = if name.trim().is_empty() {
-                        host_of(&u).to_string()
-                    } else {
-                        name.trim().to_string()
-                    };
+                    let title = if name.trim().is_empty() { host_of(&u).to_string() } else { name.trim().to_string() };
                     if !self.marks.iter().any(|m| m.url == u) {
                         if let Some(bytes) = self.fav_bytes.get(host_of(&u)) {
                             let _ = std::fs::write(store::icon_file(&self.dir, host_of(&u)), bytes);
@@ -730,58 +563,21 @@ impl App {
                     match it.look {
                         Look::Banner => {
                             c.round2(&r, self.rs(R_ROW), ga, gb);
-                            c.round(
-                                &rect(r.right - s(64), r.top, s(66), s(66)),
-                                s(33),
-                                0x1cffffff,
-                            );
-                            c.round(
-                                &rect(r.right - s(38), r.top + s(20), s(38), s(38)),
-                                self.rs(R_BTN),
-                                0x22ffffff,
-                            );
+                            c.round(&rect(r.right - s(64), r.top, s(66), s(66)), s(33), 0x1cffffff);
+                            c.round(&rect(r.right - s(38), r.top + s(20), s(38), s(38)), self.rs(R_BTN), 0x22ffffff);
                             if self.account.is_some() {
                                 self.avatar(&c, &rect(r.left + s(12), r.top + s(11), s(44), s(44)));
                             } else {
-                                c.round(
-                                    &rect(r.left + s(12), r.top + s(11), s(44), s(44)),
-                                    self.rs(R_ROW),
-                                    0xf01a1522,
-                                );
+                                c.round(&rect(r.left + s(12), r.top + s(11), s(44), s(44)), self.rs(R_ROW), 0xf01a1522);
                                 c.logo(r.left + s(19), r.top + s(18), s(30));
                             }
                             let who = self.account.as_ref().map_or("Madify", |a| &a.name);
-                            c.text(
-                                who,
-                                &rect(r.left + s(68), r.top + s(10), s(200), s(26)),
-                                &self.fonts.title,
-                                0xffffff,
-                                LEFT,
-                            );
-                            c.text(
-                                &it.text,
-                                &RECT {
-                                    left: r.left + s(68),
-                                    top: r.top + s(35),
-                                    right: r.right - s(8),
-                                    bottom: r.top + s(55),
-                                },
-                                &self.fonts.small,
-                                0xffffff,
-                                LEFT,
-                            );
+                            c.text(who, &rect(r.left + s(68), r.top + s(10), s(200), s(26)), &self.fonts.title, 0xffffff, LEFT);
+                            c.text(&it.text, &RECT { left: r.left + s(68), top: r.top + s(35), right: r.right - s(8), bottom: r.top + s(55) }, &self.fonts.small, 0xffffff, LEFT);
                             continue;
                         }
                         Look::Tile => {
-                            c.round(
-                                &r,
-                                s(13),
-                                op(if on {
-                                    k.hover
-                                } else {
-                                    lerp(k.field, k.hover, 0.45)
-                                }),
-                            );
+                            c.round(&r, s(13), op(if on { k.hover } else { lerp(k.field, k.hover, 0.45) }));
                             if on {
                                 c.ring(&r, s(13), s(2), ga, gb);
                             }
@@ -789,44 +585,18 @@ impl App {
                             let d = rect(m - s(16), r.top + s(9), s(32), s(32));
                             c.round2(&d, self.rs(R_CHIP), op(ta), op(tb));
                             c.text(it.glyph, &d, &self.fonts.icon, 0xffffff, CENTER);
-                            c.text(
-                                &it.text,
-                                &rect(r.left, r.top + s(45), r.right - r.left, s(20)),
-                                &self.fonts.small,
-                                k.text,
-                                CENTER,
-                            );
+                            c.text(&it.text, &rect(r.left, r.top + s(45), r.right - r.left, s(20)), &self.fonts.small, k.text, CENTER);
                             continue;
                         }
                         Look::Zoom => {
                             if !it.text.is_empty() {
-                                c.text(
-                                    tr("Zoom"),
-                                    &rect(s(18), r.top, s(100), s(30)),
-                                    &self.fonts.semi,
-                                    k.text,
-                                    LEFT,
-                                );
+                                c.text(tr("Zoom"), &rect(s(18), r.top, s(100), s(30)), &self.fonts.semi, k.text, LEFT);
                             }
                             let live = it.ev.is_some();
                             if it.text.is_empty() || on {
-                                c.round(
-                                    &r,
-                                    s(15),
-                                    op(if on {
-                                        k.hover
-                                    } else {
-                                        lerp(k.field, k.hover, 0.45)
-                                    }),
-                                );
+                                c.round(&r, s(15), op(if on { k.hover } else { lerp(k.field, k.hover, 0.45) }));
                             }
-                            let fg = if !live {
-                                lerp(k.bar, k.dim, 0.5)
-                            } else if on {
-                                self.ac()
-                            } else {
-                                k.text
-                            };
+                            let fg = if !live { lerp(k.bar, k.dim, 0.5) } else if on { self.ac() } else { k.text };
                             if it.text.is_empty() {
                                 c.text(it.glyph, &r, &self.fonts.icon, fg, CENTER);
                             } else {
@@ -842,39 +612,15 @@ impl App {
                     }
                     if it.ev.is_none() {
                         // kepala menu: teks dan batang memori
-                        c.text(
-                            &it.text,
-                            &rect(r.left + s(12), r.top, r.right - s(24), s(24)),
-                            &self.fonts.semi,
-                            k.text,
-                            LEFT,
-                        );
-                        let b = rect(
-                            r.left + s(12),
-                            r.top + s(27),
-                            r.right - r.left - s(24),
-                            s(5),
-                        );
+                        c.text(&it.text, &rect(r.left + s(12), r.top, r.right - s(24), s(24)), &self.fonts.semi, k.text, LEFT);
+                        let b = rect(r.left + s(12), r.top + s(27), r.right - r.left - s(24), s(5));
                         c.round(&b, s(2), op(k.hover));
                         let w = ((b.right - b.left) as f32 * self.heat()) as i32;
-                        c.round2(
-                            &RECT {
-                                right: b.left + w.max(s(5)),
-                                ..b
-                            },
-                            s(2),
-                            ga,
-                            gb,
-                        );
+                        c.round2(&RECT { right: b.left + w.max(s(5)), ..b }, s(2), ga, gb);
                         continue;
                     }
                     if on {
-                        c.round2(
-                            &r,
-                            s(10),
-                            0x4c << 24 | ga & 0xffffff,
-                            0x24 << 24 | gb & 0xffffff,
-                        );
+                        c.round2(&r, s(10), 0x4c << 24 | ga & 0xffffff, 0x24 << 24 | gb & 0xffffff);
                     }
                     let g = rect(r.left + s(7), r.top + s(5), s(28), s(28));
                     if main {
@@ -882,165 +628,57 @@ impl App {
                         c.round2(&g, s(9), al | ta, al | tb);
                     }
                     let tint = lerp(ta, tb, if self.dark { 0.7 } else { 0.15 });
-                    let fg = if main {
-                        if on {
-                            0xffffff
-                        } else {
-                            tint
-                        }
-                    } else if on || it.on {
-                        self.ac()
-                    } else {
-                        k.dim
-                    };
+                    let fg = if main { if on { 0xffffff } else { tint } } else if on || it.on { self.ac() } else { k.dim };
                     c.text(it.glyph, &g, &self.fonts.icon, fg, CENTER);
-                    let kw = if it.key.is_empty() {
-                        s(12)
-                    } else {
-                        c.text_width(it.key, &self.fonts.small) + s(18)
-                    };
-                    c.text(
-                        &it.text,
-                        &RECT {
-                            left: r.left + s(44),
-                            top: r.top,
-                            right: r.right - kw,
-                            bottom: r.bottom,
-                        },
-                        &self.fonts.ui,
-                        k.text,
-                        LEFT,
-                    );
-                    c.text(
-                        it.key,
-                        &RECT {
-                            right: r.right - s(12),
-                            ..r
-                        },
-                        &self.fonts.small,
-                        k.dim,
-                        RIGHT,
-                    );
+                    let kw = if it.key.is_empty() { s(12) } else { c.text_width(it.key, &self.fonts.small) + s(18) };
+                    c.text(&it.text, &RECT { left: r.left + s(44), top: r.top, right: r.right - kw, bottom: r.bottom }, &self.fonts.ui, k.text, LEFT);
+                    c.text(it.key, &RECT { right: r.right - s(12), ..r }, &self.fonts.small, k.dim, RIGHT);
                     if it.on {
-                        c.text(
-                            "\u{E73E}",
-                            &rect(r.right - s(34), r.top, s(22), s(38)),
-                            &self.fonts.icon,
-                            self.ac(),
-                            CENTER,
-                        );
+                        c.text("\u{E73E}", &rect(r.right - s(34), r.top, s(22), s(38)), &self.fonts.icon, self.ac(), CENTER);
                     }
                 }
             }
             Kind::Rename { .. } => {
                 c.round2(&rect(-s(4), -s(6), p.w + s(8), s(10)), s(2), ga, gb);
-                c.text(
-                    tr("Ganti nama grup"),
-                    &rect(s(20), s(16), p.w - s(40), s(26)),
-                    &self.fonts.title,
-                    k.text,
-                    LEFT,
-                );
-                c.text(
-                    tr("Nama grup"),
-                    &rect(s(22), s(34), p.w - s(40), s(16)),
-                    &self.fonts.small,
-                    k.dim,
-                    LEFT,
-                );
+                c.text(tr("Ganti nama grup"), &rect(s(20), s(16), p.w - s(40), s(26)), &self.fonts.title, k.text, LEFT);
+                c.text(tr("Nama grup"), &rect(s(22), s(34), p.w - s(40), s(16)), &self.fonts.small, k.dim, LEFT);
                 let b = self.ask_buttons(p);
                 for i in 0..2 {
                     let on = p.sel == i as i32;
                     if on {
-                        c.round2(
-                            &inset(&b[i], -s(3)),
-                            s(22),
-                            0x60 << 24 | ga & 0xffffff,
-                            0x60 << 24 | gb & 0xffffff,
-                        );
+                        c.round2(&inset(&b[i], -s(3)), s(22), 0x60 << 24 | ga & 0xffffff, 0x60 << 24 | gb & 0xffffff);
                     }
                     if i == 1 {
                         c.round2(&b[i], self.rs(R_BTN), ga, gb);
                     } else {
                         c.round(&b[i], self.rs(R_BTN), op(k.hover));
                     }
-                    c.text(
-                        tr(if i == 1 { "Simpan" } else { "Batal" }),
-                        &b[i],
-                        &self.fonts.semi,
-                        if i == 1 { 0xffffff } else { k.text },
-                        CENTER,
-                    );
+                    c.text(tr(if i == 1 { "Simpan" } else { "Batal" }), &b[i], &self.fonts.semi, if i == 1 { 0xffffff } else { k.text }, CENTER);
                 }
             }
             Kind::AddMark { .. } => {
                 c.round2(&rect(-s(4), -s(6), p.w + s(8), s(10)), s(2), ga, gb);
-                c.text(
-                    tr("Tambah bookmark"),
-                    &rect(s(20), s(16), p.w - s(40), s(26)),
-                    &self.fonts.title,
-                    k.text,
-                    LEFT,
-                );
-                c.text(
-                    tr("Nama"),
-                    &rect(s(22), s(34), p.w - s(40), s(16)),
-                    &self.fonts.small,
-                    k.dim,
-                    LEFT,
-                );
-                c.text(
-                    tr("Alamat"),
-                    &rect(s(22), s(104), p.w - s(40), s(16)),
-                    &self.fonts.small,
-                    k.dim,
-                    LEFT,
-                );
+                c.text(tr("Tambah bookmark"), &rect(s(20), s(16), p.w - s(40), s(26)), &self.fonts.title, k.text, LEFT);
+                c.text(tr("Nama"), &rect(s(22), s(34), p.w - s(40), s(16)), &self.fonts.small, k.dim, LEFT);
+                c.text(tr("Alamat"), &rect(s(22), s(104), p.w - s(40), s(16)), &self.fonts.small, k.dim, LEFT);
                 let b = self.ask_buttons(p);
                 for i in 0..2 {
                     let on = p.sel == i as i32;
                     if on {
-                        c.round2(
-                            &inset(&b[i], -s(3)),
-                            s(22),
-                            0x60 << 24 | ga & 0xffffff,
-                            0x60 << 24 | gb & 0xffffff,
-                        );
+                        c.round2(&inset(&b[i], -s(3)), s(22), 0x60 << 24 | ga & 0xffffff, 0x60 << 24 | gb & 0xffffff);
                     }
                     if i == 1 {
                         c.round2(&b[i], self.rs(R_BTN), ga, gb);
                     } else {
                         c.round(&b[i], self.rs(R_BTN), op(k.hover));
                     }
-                    c.text(
-                        tr(if i == 1 { "Simpan" } else { "Batal" }),
-                        &b[i],
-                        &self.fonts.semi,
-                        if i == 1 { 0xffffff } else { k.text },
-                        CENTER,
-                    );
+                    c.text(tr(if i == 1 { "Simpan" } else { "Batal" }), &b[i], &self.fonts.semi, if i == 1 { 0xffffff } else { k.text }, CENTER);
                 }
             }
             Kind::Ask(text, ok, ev, cancel) => {
                 c.round2(&rect(-s(4), -s(6), p.w + s(8), s(10)), s(2), ga, gb);
-                self.chip(
-                    &c,
-                    s(22),
-                    s(24) + s(22),
-                    s(44),
-                    if ev.is_some() { "\u{E7BA}" } else { "\u{E946}" },
-                );
-                c.para(
-                    text,
-                    &RECT {
-                        left: s(84),
-                        top: s(30),
-                        right: p.w - s(24),
-                        bottom: p.h - s(66),
-                    },
-                    &self.fonts.bold,
-                    k.text,
-                );
+                self.chip(&c, s(22), s(24) + s(22), s(44), if ev.is_some() { "\u{E7BA}" } else { "\u{E946}" });
+                c.para(text, &RECT { left: s(84), top: s(30), right: p.w - s(24), bottom: p.h - s(66) }, &self.fonts.bold, k.text);
                 let b = self.ask_buttons(p);
                 for i in 0..2 {
                     if i == 0 && !cancel {
@@ -1048,25 +686,14 @@ impl App {
                     }
                     let on = p.sel == i as i32;
                     if on {
-                        c.round2(
-                            &inset(&b[i], -s(3)),
-                            s(22),
-                            0x60 << 24 | ga & 0xffffff,
-                            0x60 << 24 | gb & 0xffffff,
-                        );
+                        c.round2(&inset(&b[i], -s(3)), s(22), 0x60 << 24 | ga & 0xffffff, 0x60 << 24 | gb & 0xffffff);
                     }
                     if i == 1 {
                         c.round2(&b[i], self.rs(R_BTN), ga, gb);
                     } else {
                         c.round(&b[i], self.rs(R_BTN), op(k.hover));
                     }
-                    c.text(
-                        tr(if i == 1 { ok } else { "Batal" }),
-                        &b[i],
-                        &self.fonts.semi,
-                        if i == 1 { 0xffffff } else { k.text },
-                        CENTER,
-                    );
+                    c.text(tr(if i == 1 { ok } else { "Batal" }), &b[i], &self.fonts.semi, if i == 1 { 0xffffff } else { k.text }, CENTER);
                 }
             }
         }

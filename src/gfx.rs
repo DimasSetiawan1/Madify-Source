@@ -7,12 +7,7 @@ use windows::Win32::Graphics::GdiPlus::*;
 use windows::Win32::System::Com::IStream;
 
 pub fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
-    RECT {
-        left: x,
-        top: y,
-        right: x + w,
-        bottom: y + h,
-    }
+    RECT { left: x, top: y, right: x + w, bottom: y + h }
 }
 
 pub fn hit(r: &RECT, x: i32, y: i32) -> bool {
@@ -26,10 +21,7 @@ pub fn cr(rgb: u32) -> COLORREF {
 
 pub fn startup() {
     let mut token = 0usize;
-    let input = GdiplusStartupInput {
-        GdiplusVersion: 1,
-        ..Default::default()
-    };
+    let input = GdiplusStartupInput { GdiplusVersion: 1, ..Default::default() };
     unsafe { GdiplusStartup(&mut token, &input, null_mut()) };
 }
 
@@ -95,20 +87,7 @@ impl Surface {
         };
         if px.len() == (w * h) as usize {
             unsafe {
-                SetDIBitsToDevice(
-                    s.dc,
-                    0,
-                    0,
-                    w as u32,
-                    h as u32,
-                    0,
-                    0,
-                    0,
-                    h as u32,
-                    px.as_ptr() as *const _,
-                    &info,
-                    DIB_RGB_COLORS,
-                );
+                SetDIBitsToDevice(s.dc, 0, 0, w as u32, h as u32, 0, 0, 0, h as u32, px.as_ptr() as *const _, &info, DIB_RGB_COLORS);
             }
         }
         s
@@ -153,20 +132,8 @@ impl Font {
         };
         Self(unsafe {
             CreateFontW(
-                -px,
-                0,
-                0,
-                0,
-                weight,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                CLEARTYPE_QUALITY,
-                0,
-                face,
+                -px, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, face,
             )
         })
     }
@@ -229,14 +196,7 @@ impl Canvas {
         unsafe {
             let mut b = null_mut();
             GdipCreateSolidFill(argb, &mut b);
-            GdipFillRectangleI(
-                self.g,
-                b as _,
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-            );
+            GdipFillRectangleI(self.g, b as _, r.left, r.top, r.right - r.left, r.bottom - r.top);
             GdipDeleteBrush(b as _);
         }
     }
@@ -253,12 +213,7 @@ impl Canvas {
 
     /// Bingkai bersudut bulat setebal `t`, digambar di dalam `r`.
     pub fn ring(&self, r: &RECT, radius: i32, t: i32, argb: u32, argb2: u32) {
-        let inner = RECT {
-            left: r.left + t,
-            top: r.top + t,
-            right: r.right - t,
-            bottom: r.bottom - t,
-        };
+        let inner = RECT { left: r.left + t, top: r.top + t, right: r.right - t, bottom: r.bottom - t };
         self.shape(r, argb, argb2, |p| {
             add_round(p, r, radius);
             add_round(p, &inner, radius - t);
@@ -268,15 +223,7 @@ impl Canvas {
     /// Tutup keempat sudut `r` dengan warna latar, supaya gambar di dalamnya tampak bersudut bulat.
     pub fn corners(&self, r: &RECT, radius: i32, argb: u32) {
         self.shape(r, argb, argb, |p| {
-            unsafe {
-                GdipAddPathRectangleI(
-                    p,
-                    r.left - 1,
-                    r.top - 1,
-                    r.right - r.left + 2,
-                    r.bottom - r.top + 2,
-                )
-            };
+            unsafe { GdipAddPathRectangleI(p, r.left - 1, r.top - 1, r.right - r.left + 2, r.bottom - r.top + 2) };
             add_round(p, r, radius);
         });
     }
@@ -291,21 +238,9 @@ impl Canvas {
             if argb == argb2 {
                 GdipCreateSolidFill(argb, &mut brush);
             } else {
-                let gr = Rect {
-                    X: r.left - 1,
-                    Y: r.top - 1,
-                    Width: w + 2,
-                    Height: h + 2,
-                };
+                let gr = Rect { X: r.left - 1, Y: r.top - 1, Width: w + 2, Height: h + 2 };
                 let mut grad = null_mut();
-                GdipCreateLineBrushFromRectI(
-                    &gr,
-                    argb,
-                    argb2,
-                    LinearGradientModeHorizontal,
-                    WrapModeTileFlipXY,
-                    &mut grad,
-                );
+                GdipCreateLineBrushFromRectI(&gr, argb, argb2, LinearGradientModeHorizontal, WrapModeTileFlipXY, &mut grad);
                 brush = grad as _;
             }
             GdipCreatePath(FillModeAlternate, &mut path);
@@ -326,16 +261,7 @@ impl Canvas {
                 GdipSetPenStartCap(pen, LineCapRound);
                 GdipSetPenEndCap(pen, LineCapRound);
             }
-            GdipDrawArcI(
-                self.g,
-                pen,
-                r.left + i,
-                r.top + i,
-                r.right - r.left - t,
-                r.bottom - r.top - t,
-                start,
-                sweep,
-            );
+            GdipDrawArcI(self.g, pen, r.left + i, r.top + i, r.right - r.left - t, r.bottom - r.top - t, start, sweep);
             GdipDeletePen(pen);
         }
     }
@@ -343,37 +269,17 @@ impl Canvas {
     /// Logo Madify: huruf M dari dua lidah api, digambar sebagai vektor.
     pub fn logo(&self, x: i32, y: i32, size: i32) {
         const L: [f32; 38] = [
-            12., 96., 0., 66., 20., 48., 27., 16., 41., 32., 47., 50., 58., 63., 57., 73., 54.,
-            80., 49., 87., 42., 80., 37., 72., 34., 63., 27., 73., 26., 84., 31., 96., 25., 96.,
-            18., 96., 12., 96.,
+            12., 96., 0., 66., 20., 48., 27., 16., 41., 32., 47., 50., 58., 63., 57., 73., 54., 80., 49., 87.,
+            42., 80., 37., 72., 34., 63., 27., 73., 26., 84., 31., 96., 25., 96., 18., 96., 12., 96.,
         ];
         const R: [f32; 38] = [
-            49., 87., 42., 60., 66., 38., 61., 3., 86., 22., 104., 60., 88., 96., 82., 96., 75.,
-            96., 69., 96., 74., 84., 74., 73., 68., 62., 63., 72., 57., 80., 49., 87., 49., 87.,
-            49., 87., 49., 87.,
+            49., 87., 42., 60., 66., 38., 61., 3., 86., 22., 104., 60., 88., 96., 82., 96., 75., 96., 69., 96.,
+            74., 84., 74., 73., 68., 62., 63., 72., 57., 80., 49., 87., 49., 87., 49., 87., 49., 87.,
         ];
         let k = size as f32 / 100.0;
-        for (pts, top, bottom, a, b) in [
-            (L, 16.0, 96.0, 0xffff_7a2f, 0xffa3_125e),
-            (R, 3.0, 96.0, 0xffff_d84a, 0xffff_4b2b),
-        ] {
-            let p: Vec<PointF> = pts
-                .chunks(2)
-                .map(|c| PointF {
-                    X: x as f32 + c[0] * k,
-                    Y: y as f32 + c[1] * k,
-                })
-                .collect();
-            let (p1, p2) = (
-                PointF {
-                    X: 0.0,
-                    Y: y as f32 + top * k - 1.0,
-                },
-                PointF {
-                    X: 0.0,
-                    Y: y as f32 + bottom * k + 1.0,
-                },
-            );
+        for (pts, top, bottom, a, b) in [(L, 16.0, 96.0, 0xffff_7a2f, 0xffa3_125e), (R, 3.0, 96.0, 0xffff_d84a, 0xffff_4b2b)] {
+            let p: Vec<PointF> = pts.chunks(2).map(|c| PointF { X: x as f32 + c[0] * k, Y: y as f32 + c[1] * k }).collect();
+            let (p1, p2) = (PointF { X: 0.0, Y: y as f32 + top * k - 1.0 }, PointF { X: 0.0, Y: y as f32 + bottom * k + 1.0 });
             unsafe {
                 let (mut path, mut brush) = (null_mut(), null_mut());
                 GdipCreatePath(FillModeAlternate, &mut path);
@@ -389,14 +295,7 @@ impl Canvas {
 
     pub fn image(&self, img: &Image, r: &RECT) {
         unsafe {
-            GdipDrawImageRectI(
-                self.g,
-                img.0 as _,
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-            );
+            GdipDrawImageRectI(self.g, img.0 as _, r.left, r.top, r.right - r.left, r.bottom - r.top);
         }
     }
 
@@ -431,12 +330,7 @@ impl Canvas {
             SelectObject(self.dc, font.0.into());
             SetBkMode(self.dc, TRANSPARENT);
             SetTextColor(self.dc, cr(rgb));
-            DrawTextW(
-                self.dc,
-                &mut buf,
-                &mut r,
-                align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
-            );
+            DrawTextW(self.dc, &mut buf, &mut r, align | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
         }
     }
 
@@ -457,12 +351,7 @@ impl Canvas {
         let mut r = rect(0, 0, w, 0);
         unsafe {
             SelectObject(self.dc, font.0.into());
-            DrawTextW(
-                self.dc,
-                &mut buf,
-                &mut r,
-                DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX,
-            );
+            DrawTextW(self.dc, &mut buf, &mut r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
         }
         r.bottom
     }
@@ -475,12 +364,7 @@ impl Canvas {
         let mut r = RECT::default();
         unsafe {
             SelectObject(self.dc, font.0.into());
-            DrawTextW(
-                self.dc,
-                &mut buf,
-                &mut r,
-                DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
-            );
+            DrawTextW(self.dc, &mut buf, &mut r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
         }
         r.right
     }

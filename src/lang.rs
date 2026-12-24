@@ -4,12 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 /// Nama bahasa dan kode regionalnya. Urutan ini yang disimpan di pengaturan; 0 = bawaan.
-pub const LANGS: [(&str, &str); 4] = [
-    ("English", "en-US"),
-    ("Indonesia", "id-ID"),
-    ("Español", "es-ES"),
-    ("中文", "zh-CN"),
-];
+pub const LANGS: [(&str, &str); 4] = [("English", "en-US"), ("Indonesia", "id-ID"), ("Español", "es-ES"), ("中文", "zh-CN")];
 
 static LANG: AtomicUsize = AtomicUsize::new(0);
 
@@ -38,9 +33,7 @@ fn table() -> &'static HashMap<&'static str, [&'static str; 4]> {
 
 /// Terjemahkan teks tetap. Teks yang tidak ada di kamus dikembalikan apa adanya.
 pub fn tr(s: &str) -> &str {
-    table()
-        .get(s)
-        .map_or(s, |t| t[LANG.load(Ordering::Relaxed)])
+    table().get(s).map_or(s, |t| t[LANG.load(Ordering::Relaxed)])
 }
 
 /// Terjemahkan lalu isi setiap `{}` secara berurutan.
@@ -63,20 +56,11 @@ mod tests {
 
     #[test]
     fn kamus_lengkap() {
-        for (n, l) in include_str!("../assets/lang.txt")
-            .lines()
-            .enumerate()
-            .filter(|(_, l)| !l.starts_with('#'))
-        {
+        for (n, l) in include_str!("../assets/lang.txt").lines().enumerate().filter(|(_, l)| !l.starts_with('#')) {
             let p: Vec<&str> = l.split('|').collect();
             assert_eq!(p.len(), 4, "baris {}: {l}", n + 1);
             let holes = p[0].matches("{}").count();
-            assert!(
-                p.iter()
-                    .all(|t| !t.is_empty() && t.matches("{}").count() == holes),
-                "baris {}: {l}",
-                n + 1
-            );
+            assert!(p.iter().all(|t| !t.is_empty() && t.matches("{}").count() == holes), "baris {}: {l}", n + 1);
         }
     }
 
@@ -95,10 +79,7 @@ mod tests {
             if name.is_empty() || name.contains("\\u{") {
                 continue;
             }
-            assert!(
-                table().contains_key(name),
-                "label pintasan belum diterjemahkan: {name}"
-            );
+            assert!(table().contains_key(name), "label pintasan belum diterjemahkan: {name}");
             n += 1;
         }
         assert_eq!(n, 22, "jumlah label pintasan terbaca {n}, harus 22");
@@ -107,28 +88,10 @@ mod tests {
     /// Setiap teks yang dilewatkan ke tr/trf di kode harus ada di kamus.
     #[test]
     fn semua_kunci_ada() {
-        for src in [
-            include_str!("app.rs"),
-            include_str!("ui.rs"),
-            include_str!("ui_menu.rs"),
-            include_str!("ui_home.rs"),
-            include_str!("ui_settings.rs"),
-            include_str!("ui_list.rs"),
-            include_str!("ui_chrome.rs"),
-            include_str!("dl.rs"),
-            include_str!("intro.rs"),
-            include_str!("../setup/src/main.rs"),
-        ] {
-            for part in src
-                .split("tr(\"")
-                .skip(1)
-                .chain(src.split("trf(\"").skip(1))
-            {
+        for src in [include_str!("app.rs"), include_str!("ui.rs"), include_str!("ui_menu.rs"), include_str!("ui_home.rs"), include_str!("ui_settings.rs"), include_str!("ui_list.rs"), include_str!("ui_chrome.rs"), include_str!("dl.rs"), include_str!("intro.rs"), include_str!("../setup/src/main.rs")] {
+            for part in src.split("tr(\"").skip(1).chain(src.split("trf(\"").skip(1)) {
                 let key = part.split('"').next().unwrap_or("").replace("\\u{", "");
-                assert!(
-                    table().contains_key(key.as_str()),
-                    "belum diterjemahkan: {key}"
-                );
+                assert!(table().contains_key(key.as_str()), "belum diterjemahkan: {key}");
             }
         }
         assert_eq!(trf("{} mnt {} dtk", &[&1, &2]), "1 min 2 s");

@@ -37,35 +37,15 @@ const SOFT: u32 = 0xd9cfe2;
 const LEVELS: usize = 9;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Hit {
-    Close,
-    Lang(usize),
-    Opt(usize),
-    Go,
-    Cancel,
-    Open,
-}
+enum Hit { Close, Lang(usize), Opt(usize), Go, Cancel, Open }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Mode {
-    Install,
-    Update,
-    Remove,
-}
+enum Mode { Install, Update, Remove }
 
 #[derive(PartialEq)]
-enum Page {
-    Ready,
-    Working,
-    Done,
-    Failed(String),
-}
+enum Page { Ready, Working, Done, Failed(String) }
 
-enum Note {
-    Step(f32),
-    End(Result<PathBuf, String>),
-    Sky(usize, Vec<u32>),
-}
+enum Note { Step(f32), End(Result<PathBuf, String>), Sky(usize, Vec<u32>) }
 
 struct Setup {
     hwnd: HWND,
@@ -107,18 +87,11 @@ fn bounce(t: f32) -> f32 {
     1.0 + 2.7 * t * t * t + 1.7 * t * t
 }
 fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let f = |s: u32| {
-        ((a >> s & 255) as f32 + ((b >> s & 255) as f32 - (a >> s & 255) as f32) * t) as u32
-    };
+    let f = |s: u32| ((a >> s & 255) as f32 + ((b >> s & 255) as f32 - (a >> s & 255) as f32) * t) as u32;
     f(16) << 16 | f(8) << 8 | f(0)
 }
 fn grow(r: &RECT, d: i32) -> RECT {
-    RECT {
-        left: r.left - d,
-        top: r.top - d,
-        right: r.right + d,
-        bottom: r.bottom + d,
-    }
+    RECT { left: r.left - d, top: r.top - d, right: r.right + d, bottom: r.bottom + d }
 }
 
 impl Setup {
@@ -130,13 +103,7 @@ impl Setup {
         self.page = Page::Working;
         self.since = Instant::now();
         (self.goal, self.shown) = (0.0, 0.0);
-        let (tx, mode, o, lang, target) = (
-            self.tx.clone(),
-            self.mode,
-            self.opts,
-            self.lang,
-            self.target.clone(),
-        );
+        let (tx, mode, o, lang, target) = (self.tx.clone(), self.mode, self.opts, self.lang, self.target.clone());
         std::thread::spawn(move || {
             let step = |v: f32| {
                 let _ = tx.send(Note::Step(v));
@@ -192,11 +159,7 @@ impl Setup {
                 self.since = Instant::now();
             }
         }
-        self.glow = if self.hover.is_some() {
-            (self.glow + 0.14).min(1.0)
-        } else {
-            0.0
-        };
+        self.glow = if self.hover.is_some() { (self.glow + 0.14).min(1.0) } else { 0.0 };
         let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
     }
 
@@ -220,32 +183,14 @@ impl Setup {
     }
 
     fn pill(&mut self, c: &Canvas, r: RECT, text: &str, hit: Hit, main: bool) {
-        let g = if self.hover == Some(hit) {
-            self.glow
-        } else {
-            0.0
-        };
+        let g = if self.hover == Some(hit) { self.glow } else { 0.0 };
         let half = (r.bottom - r.top) / 2;
         if main {
-            c.round2(
-                &grow(&r, self.s(6)),
-                half + self.s(6),
-                ((0x26 as f32 + g * 60.0) as u32) << 24 | RED & WHITE,
-                ((0x26 as f32 + g * 60.0) as u32) << 24 | GOLD & WHITE,
-            );
-            c.round2(
-                &grow(&r, (g * self.s(2) as f32) as i32),
-                half + self.s(2),
-                RED,
-                GOLD,
-            );
+            c.round2(&grow(&r, self.s(6)), half + self.s(6), ((0x26 as f32 + g * 60.0) as u32) << 24 | RED & WHITE, ((0x26 as f32 + g * 60.0) as u32) << 24 | GOLD & WHITE);
+            c.round2(&grow(&r, (g * self.s(2) as f32) as i32), half + self.s(2), RED, GOLD);
         } else {
             c.round(&r, half, 0x70ff_ffff);
-            c.round(
-                &grow(&r, -self.s(1)),
-                half - self.s(1),
-                0xff00_0000 | mix(0x2a1d38, 0x5a4470, g),
-            );
+            c.round(&grow(&r, -self.s(1)), half - self.s(1), 0xff00_0000 | mix(0x2a1d38, 0x5a4470, g));
         }
         c.text(text, &r, &self.bold, WHITE, CENTER);
         self.hits.push((r, hit));
@@ -255,11 +200,7 @@ impl Setup {
     fn check(&mut self, c: &Canvas, x: i32, y: i32, w: i32, text: &str, i: usize) {
         let s = |v: i32| v * self.dpi / 96;
         let r = rect(x, y, w, s(40));
-        let g = if self.hover == Some(Hit::Opt(i)) {
-            self.glow
-        } else {
-            0.0
-        };
+        let g = if self.hover == Some(Hit::Opt(i)) { self.glow } else { 0.0 };
         c.round(&r, s(20), 0xb0 << 24 | mix(0x160e20, 0x4a3560, g));
         let b = rect(x + s(10), y + s(10), s(20), s(20));
         if self.opts[i] {
@@ -269,17 +210,7 @@ impl Setup {
             c.round(&b, s(7), 0x55ff_ffff);
             c.round(&grow(&b, -s(2)), s(5), 0xff1c_1326);
         }
-        c.text(
-            text,
-            &RECT {
-                left: b.right + s(10),
-                right: r.right - s(8),
-                ..r
-            },
-            &self.ui,
-            WHITE,
-            LEFT,
-        );
+        c.text(text, &RECT { left: b.right + s(10), right: r.right - s(8), ..r }, &self.ui, WHITE, LEFT);
         self.hits.push((r, Hit::Opt(i)));
     }
 
@@ -304,16 +235,11 @@ impl Setup {
             (_, Page::Done) => 1.0,
         };
         let want = (heat * (LEVELS - 1) as f32).round() as usize;
-        let near = (0..LEVELS)
-            .filter(|i| self.sky[*i].is_some())
-            .min_by_key(|i| i.abs_diff(want));
+        let near = (0..LEVELS).filter(|i| self.sky[*i].is_some()).min_by_key(|i| i.abs_diff(want));
         if let Some(sf) = near.and_then(|i| self.sky[i].as_ref()) {
             sf.copy_to(buf.dc, 0, 0);
         }
-        c.shade(
-            &all,
-            ((230.0 - 120.0 * ease(t / 0.9)) as u32) << 24 | 0x0c0714,
-        );
+        c.shade(&all, ((230.0 - 120.0 * ease(t / 0.9)) as u32) << 24 | 0x0c0714);
 
         // percikan bara; makin panas makin banyak
         let sparks = 14 + (heat * 46.0) as u32;
@@ -323,11 +249,7 @@ impl Setup {
             let x = w as f32 * r(3) + (t * (0.6 + r(4)) + r(5) * 6.3).sin() * s(22) as f32;
             let d = s(2) + (r(6) * s(4) as f32) as i32;
             let a = ((life * 3.14).sin() * 200.0) as u32;
-            c.round(
-                &rect(x as i32, (h as f32 * (1.05 - life * 1.1)) as i32, d, d),
-                d / 2,
-                a << 24 | mix(RED, GOLD, r(7)),
-            );
+            c.round(&rect(x as i32, (h as f32 * (1.05 - life * 1.1)) as i32, d, d), d / 2, a << 24 | mix(RED, GOLD, r(7)));
         }
 
         // logo dengan cincin kemajuan
@@ -337,11 +259,7 @@ impl Setup {
             let pulse = 1.0 + (t * 2.2).sin() * 0.03;
             for q in 1..=5 {
                 let r = (s(30 + q * 18) as f32 * grow_in * pulse) as i32;
-                let col = if self.mode == Mode::Remove && self.page == Page::Done {
-                    0x8a7a9a
-                } else {
-                    RED & WHITE
-                };
+                let col = if self.mode == Mode::Remove && self.page == Page::Done { 0x8a7a9a } else { RED & WHITE };
                 c.round(&rect(cx - r, cy - r, r * 2, r * 2), r, 0x14 << 24 | col);
             }
             let d = (s(108) as f32 * grow_in).max(2.0) as i32;
@@ -351,11 +269,7 @@ impl Setup {
             let r = s(94);
             let ring = rect(cx - r, cy - r, r * 2, r * 2);
             c.arc(&ring, s(6), 0x40ff_ffff, 0.0, 360.0);
-            let part = if self.page == Page::Done {
-                1.0
-            } else {
-                self.shown
-            };
+            let part = if self.page == Page::Done { 1.0 } else { self.shown };
             if part > 0.0 {
                 c.arc(&ring, s(6), GOLD, -90.0, 360.0 * part);
             }
@@ -364,13 +278,7 @@ impl Setup {
                 let p = self.since.elapsed().as_secs_f32() / 1.1;
                 if p < 1.0 {
                     let r = r + (s(260) as f32 * ease(p)) as i32;
-                    c.arc(
-                        &rect(cx - r, cy - r, r * 2, r * 2),
-                        s(4),
-                        (((1.0 - p) * 180.0) as u32) << 24 | GOLD & WHITE,
-                        0.0,
-                        360.0,
-                    );
+                    c.arc(&rect(cx - r, cy - r, r * 2, r * 2), s(4), (((1.0 - p) * 180.0) as u32) << 24 | GOLD & WHITE, 0.0, 360.0);
                 }
             }
         }
@@ -378,95 +286,39 @@ impl Setup {
         // tulisan
         let gone = self.mode == Mode::Remove;
         let (title, sub): (&str, String) = match (&self.page, self.mode) {
-            (Page::Ready, Mode::Remove) => (
-                tr("Copot Madify"),
-                tr("Aplikasi dan pintasannya akan dihapus dari komputer ini").into(),
-            ),
+            (Page::Ready, Mode::Remove) => (tr("Copot Madify"), tr("Aplikasi dan pintasannya akan dihapus dari komputer ini").into()),
             (Page::Ready, _) => match &self.old {
-                None => (
-                    tr("Pasang Madify"),
-                    tr("Browser ringan yang ditulis dengan Rust").into(),
-                ),
+                None => (tr("Pasang Madify"), tr("Browser ringan yang ditulis dengan Rust").into()),
                 Some((v, o)) => {
                     let new = env!("CARGO_PKG_VERSION");
                     let v: &str = if v.is_empty() { "?" } else { v };
                     match o {
-                        Less => (
-                            tr("Perbarui Madify"),
-                            lang::trf("Versi {} terpasang, versi {} siap dipasang", &[&v, &new]),
-                        ),
-                        Equal => (
-                            tr("Madify sudah terpasang"),
-                            lang::trf("Versi {}, sama dengan installer ini", &[&v]),
-                        ),
-                        Greater => (
-                            tr("Madify sudah terpasang"),
-                            lang::trf("Versi {} lebih baru dari installer ini ({})", &[&v, &new]),
-                        ),
+                        Less => (tr("Perbarui Madify"), lang::trf("Versi {} terpasang, versi {} siap dipasang", &[&v, &new])),
+                        Equal => (tr("Madify sudah terpasang"), lang::trf("Versi {}, sama dengan installer ini", &[&v])),
+                        Greater => (tr("Madify sudah terpasang"), lang::trf("Versi {} lebih baru dari installer ini ({})", &[&v, &new])),
                     }
                 }
             },
-            (Page::Working, Mode::Remove) => {
-                (tr("Memadamkan api…"), format!("{:.0}%", self.shown * 100.0))
-            }
-            (Page::Working, Mode::Update) => (
-                tr("Memperbarui Madify…"),
-                format!("{:.0}%", self.shown * 100.0),
-            ),
-            (Page::Working, _) if self.old.is_some() => (
-                tr("Memperbarui Madify…"),
-                format!("{:.0}%", self.shown * 100.0),
-            ),
+            (Page::Working, Mode::Remove) => (tr("Memadamkan api…"), format!("{:.0}%", self.shown * 100.0)),
+            (Page::Working, Mode::Update) => (tr("Memperbarui Madify…"), format!("{:.0}%", self.shown * 100.0)),
+            (Page::Working, _) if self.old.is_some() => (tr("Memperbarui Madify…"), format!("{:.0}%", self.shown * 100.0)),
             (Page::Working, _) => (tr("Menyalakan api…"), format!("{:.0}%", self.shown * 100.0)),
             (Page::Done, Mode::Remove) => (
                 tr("Madify sudah dicopot"),
-                if self.opts[0] {
-                    tr("Terima kasih sudah memakai Madify")
-                } else {
-                    tr("Data kamu tetap disimpan di komputer ini")
-                }
-                .into(),
+                if self.opts[0] { tr("Terima kasih sudah memakai Madify") } else { tr("Data kamu tetap disimpan di komputer ini") }.into(),
             ),
             (Page::Done, _) => (
                 tr("Madify siap dipakai"),
-                if work::has_webview() {
-                    tr("Selamat menjelajah")
-                } else {
-                    tr("Perlu WebView2 Runtime dari Microsoft untuk membuka situs")
-                }
-                .into(),
+                if work::has_webview() { tr("Selamat menjelajah") } else { tr("Perlu WebView2 Runtime dari Microsoft untuk membuka situs") }.into(),
             ),
-            (Page::Failed(e), _) => (
-                if gone {
-                    tr("Pencopotan gagal")
-                } else {
-                    tr("Pemasangan gagal")
-                },
-                tr(e).into(),
-            ),
+            (Page::Failed(e), _) => (if gone { tr("Pencopotan gagal") } else { tr("Pemasangan gagal") }, tr(e).into()),
         };
         let p = ease((t - 0.35) / 0.6);
         let dy = (s(22) as f32 * (1.0 - p)) as i32;
         if p > 0.0 {
-            c.text(
-                title,
-                &rect(0, s(282) + dy, w, s(48)),
-                &self.big,
-                mix(0x1a1020, WHITE, p),
-                CENTER,
-            );
-            let f = if self.page == Page::Working {
-                &self.head
-            } else {
-                &self.ui
-            };
-            c.text(
-                &sub,
-                &rect(s(20), s(330) + dy, w - s(40), s(28)),
-                f,
-                mix(0x1a1020, SOFT, p),
-                CENTER,
-            );
+            c.text(title, &rect(0, s(282) + dy, w, s(48)), &self.big, mix(0x1a1020, WHITE, p), CENTER);
+            let f = if self.page == Page::Working { &self.head } else { &self.ui };
+            c.text(&sub, &rect(s(20), s(330) + dy, w - s(40), s(28)), f, mix(0x1a1020, SOFT, p), CENTER);
         }
 
         // pilihan dan tombol
@@ -476,37 +328,16 @@ impl Setup {
                     let text = tr("Hapus juga bookmark, riwayat, dan pengaturan");
                     let ow = c.text_width(text, &self.ui) + s(60);
                     self.check(&c, cx - ow / 2, s(374), ow, text, 0);
-                    self.pill(
-                        &c,
-                        rect(cx - s(206), s(440), s(200), s(48)),
-                        tr("Copot"),
-                        Hit::Go,
-                        true,
-                    );
-                    self.pill(
-                        &c,
-                        rect(cx + s(6), s(440), s(200), s(48)),
-                        tr("Tidak jadi"),
-                        Hit::Cancel,
-                        false,
-                    );
+                    self.pill(&c, rect(cx - s(206), s(440), s(200), s(48)), tr("Copot"), Hit::Go, true);
+                    self.pill(&c, rect(cx + s(6), s(440), s(200), s(48)), tr("Tidak jadi"), Hit::Cancel, false);
                 }
                 (Page::Ready, _) if self.old.is_some() => {
                     // Sudah terpasang: perbarui bila lebih lama, selain itu cukup dibuka.
                     let less = matches!(self.old, Some((_, Less)));
                     let newer = matches!(self.old, Some((_, Greater)));
-                    let (go, open) = (
-                        rect(cx - s(206), s(420), s(200), s(48)),
-                        rect(cx + s(6), s(420), s(200), s(48)),
-                    );
+                    let (go, open) = (rect(cx - s(206), s(420), s(200), s(48)), rect(cx + s(6), s(420), s(200), s(48)));
                     if newer {
-                        self.pill(
-                            &c,
-                            rect(cx - s(110), s(420), s(220), s(48)),
-                            tr("Buka Madify"),
-                            Hit::Open,
-                            true,
-                        );
+                        self.pill(&c, rect(cx - s(110), s(420), s(220), s(48)), tr("Buka Madify"), Hit::Open, true);
                     } else if less {
                         self.pill(&c, go, tr("Perbarui"), Hit::Go, true);
                         self.pill(&c, open, tr("Buka Madify"), Hit::Open, false);
@@ -517,42 +348,15 @@ impl Setup {
                 }
                 (Page::Ready, _) => {
                     let (a, b) = (tr("Pintasan di desktop"), tr("Pintasan di menu Start"));
-                    let (aw, bw) = (
-                        c.text_width(a, &self.ui) + s(60),
-                        c.text_width(b, &self.ui) + s(60),
-                    );
+                    let (aw, bw) = (c.text_width(a, &self.ui) + s(60), c.text_width(b, &self.ui) + s(60));
                     let x = cx - (aw + bw + s(12)) / 2;
                     self.check(&c, x, s(374), aw, a, 0);
                     self.check(&c, x + aw + s(12), s(374), bw, b, 1);
-                    self.pill(
-                        &c,
-                        rect(cx - s(110), s(440), s(220), s(48)),
-                        tr("Pasang sekarang"),
-                        Hit::Go,
-                        true,
-                    );
+                    self.pill(&c, rect(cx - s(110), s(440), s(220), s(48)), tr("Pasang sekarang"), Hit::Go, true);
                 }
-                (Page::Done, Mode::Remove) => self.pill(
-                    &c,
-                    rect(cx - s(100), s(420), s(200), s(48)),
-                    tr("Tutup"),
-                    Hit::Go,
-                    true,
-                ),
-                (Page::Done, _) => self.pill(
-                    &c,
-                    rect(cx - s(110), s(420), s(220), s(48)),
-                    tr("Buka Madify"),
-                    Hit::Go,
-                    true,
-                ),
-                (Page::Failed(_), _) => self.pill(
-                    &c,
-                    rect(cx - s(100), s(420), s(200), s(48)),
-                    tr("Coba lagi"),
-                    Hit::Go,
-                    true,
-                ),
+                (Page::Done, Mode::Remove) => self.pill(&c, rect(cx - s(100), s(420), s(200), s(48)), tr("Tutup"), Hit::Go, true),
+                (Page::Done, _) => self.pill(&c, rect(cx - s(110), s(420), s(220), s(48)), tr("Buka Madify"), Hit::Go, true),
+                (Page::Failed(_), _) => self.pill(&c, rect(cx - s(100), s(420), s(200), s(48)), tr("Coba lagi"), Hit::Go, true),
                 _ => {}
             }
         }
@@ -566,11 +370,7 @@ impl Setup {
                 if self.lang == i {
                     c.round2(&r, s(15), RED, GOLD);
                 } else {
-                    let g = if self.hover == Some(Hit::Lang(i)) {
-                        self.glow
-                    } else {
-                        0.0
-                    };
+                    let g = if self.hover == Some(Hit::Lang(i)) { self.glow } else { 0.0 };
                     c.round(&r, s(15), ((90.0 + g * 90.0) as u32) << 24 | 0x1c1326);
                 }
                 c.text(name, &r, &self.ui, WHITE, CENTER);
@@ -580,36 +380,18 @@ impl Setup {
         }
         if self.page != Page::Working {
             let r = rect(w - s(50), s(16), s(34), s(34));
-            let g = if self.hover == Some(Hit::Close) {
-                self.glow
-            } else {
-                0.0
-            };
-            c.round(
-                &r,
-                s(17),
-                ((90.0 + g * 140.0) as u32) << 24 | mix(0x1c1326, 0xe0263c, g),
-            );
+            let g = if self.hover == Some(Hit::Close) { self.glow } else { 0.0 };
+            c.round(&r, s(17), ((90.0 + g * 140.0) as u32) << 24 | mix(0x1c1326, 0xe0263c, g));
             c.text("\u{E8BB}", &r, &self.icon, WHITE, CENTER);
             self.hits.push((r, Hit::Close));
         }
-        c.text(
-            concat!("Madify ", env!("CARGO_PKG_VERSION")),
-            &rect(0, h - s(34), w, s(24)),
-            &self.ui,
-            0x9a8fa8,
-            CENTER,
-        );
+        c.text(concat!("Madify ", env!("CARGO_PKG_VERSION")), &rect(0, h - s(34), w, s(24)), &self.ui, 0x9a8fa8, CENTER);
         drop(c);
         buf.copy_to(dc, 0, 0);
     }
 
     fn at(&self, x: i32, y: i32) -> Option<Hit> {
-        self.hits
-            .iter()
-            .rev()
-            .find(|(r, _)| hit(r, x, y))
-            .map(|(_, h)| *h)
+        self.hits.iter().rev().find(|(r, _)| hit(r, x, y)).map(|(_, h)| *h)
     }
 }
 
@@ -640,12 +422,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 if h != s.hover {
                     (s.hover, s.glow) = (h, 0.0);
                 }
-                let mut t = TRACKMOUSEEVENT {
-                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                    dwFlags: TME_LEAVE,
-                    hwndTrack: hwnd,
-                    dwHoverTime: 0,
-                };
+                let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                 let _ = TrackMouseEvent(&mut t);
             }),
             WM_MOUSELEAVE => with(|s| s.hover = None),
@@ -655,12 +432,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 with(|s| empty = s.at(x, y).is_none());
                 if empty {
                     let _ = ReleaseCapture();
-                    SendMessageW(
-                        hwnd,
-                        WM_NCLBUTTONDOWN,
-                        Some(WPARAM(HTCAPTION as usize)),
-                        Some(LPARAM(0)),
-                    );
+                    SendMessageW(hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
                 }
             }
             WM_LBUTTONUP => with(|s| {
@@ -698,10 +470,7 @@ fn run_silent(mode: Mode, target: Option<PathBuf>) -> i32 {
         Mode::Update => work::update(&target.unwrap_or_default(), |_| ()),
         Mode::Install => {
             let old = work::installed();
-            if old
-                .as_ref()
-                .is_some_and(|(_, v)| work::order(v) > work::order(env!("CARGO_PKG_VERSION")))
-            {
+            if old.as_ref().is_some_and(|(_, v)| work::order(v) > work::order(env!("CARGO_PKG_VERSION"))) {
                 return 3;
             }
             // Seperti di jendela: pemasangan ulang tidak membuat pintasan yang mungkin sengaja dihapus.
@@ -718,47 +487,22 @@ fn run_silent(mode: Mode, target: Option<PathBuf>) -> i32 {
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let has = |n: &str| args.iter().position(|a| a == n);
-    let mode = if has("--uninstall").is_some() {
-        Mode::Remove
-    } else if has("--update").is_some() {
-        Mode::Update
-    } else {
-        Mode::Install
-    };
-    let silent = args
-        .iter()
-        .any(|a| a.eq_ignore_ascii_case("--silent") || a.eq_ignore_ascii_case("/S"));
+    let mode = if has("--uninstall").is_some() { Mode::Remove } else if has("--update").is_some() { Mode::Update } else { Mode::Install };
+    let silent = args.iter().any(|a| a.eq_ignore_ascii_case("--silent") || a.eq_ignore_ascii_case("/S"));
     if silent {
-        std::process::exit(run_silent(
-            mode,
-            has("--update")
-                .and_then(|i| args.get(i + 1))
-                .map(PathBuf::from),
-        ));
+        std::process::exit(run_silent(mode, has("--update").and_then(|i| args.get(i + 1)).map(PathBuf::from)));
     }
     if mode == Mode::Remove && work::move_to_temp() {
         return;
     }
-    let target = has("--update")
-        .and_then(|i| args.get(i + 1))
-        .map(PathBuf::from);
+    let target = has("--update").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     // Uninstaller dan pembaruan memakai bahasa yang dipilih di Madify.
-    let lang = [
-        target.as_ref().and_then(|t| Some(t.parent()?.join("data"))),
-        Some(work::data()),
-    ]
-    .into_iter()
-    .flatten()
-    .find_map(|d| std::fs::read_to_string(d.join("pengaturan.json")).ok())
-    .and_then(|t| {
-        t.split("\"lang\":")
-            .nth(1)?
-            .trim_start()
-            .chars()
-            .next()?
-            .to_digit(10)
-    })
-    .unwrap_or(0) as usize;
+    let lang = [target.as_ref().and_then(|t| Some(t.parent()?.join("data"))), Some(work::data())]
+        .into_iter()
+        .flatten()
+        .find_map(|d| std::fs::read_to_string(d.join("pengaturan.json")).ok())
+        .and_then(|t| t.split("\"lang\":").nth(1)?.trim_start().chars().next()?.to_digit(10))
+        .unwrap_or(0) as usize;
     lang::set(lang);
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -777,34 +521,13 @@ fn main() {
         let dpi = GetDpiForSystem() as i32;
         let (w, h) = (W * dpi / 96, H * dpi / 96);
         let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let title = HSTRING::from(tr(if mode == Mode::Remove {
-            "Copot Madify"
-        } else {
-            "Pasang Madify"
-        }));
+        let title = HSTRING::from(tr(if mode == Mode::Remove { "Copot Madify" } else { "Pasang Madify" }));
         let Ok(hwnd) = CreateWindowExW(
-            WS_EX_APPWINDOW,
-            class,
-            &title,
-            WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
-            (sw - w) / 2,
-            (sh - h) / 2,
-            w,
-            h,
-            None,
-            None,
-            Some(inst),
-            None,
-        ) else {
-            return;
-        };
+            WS_EX_APPWINDOW, class, &title, WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
+            (sw - w) / 2, (sh - h) / 2, w, h, None, None, Some(inst), None,
+        ) else { return };
         let round = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            &round as *const _ as *const _,
-            4,
-        );
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, 4);
         let (tx, rx) = channel();
         // Latar dilukis di thread lain, mulai dari yang pertama tampil.
         let sky = tx.clone();
@@ -813,54 +536,24 @@ fn main() {
             let mut order: Vec<usize> = (0..LEVELS).collect();
             order.sort_by_key(|i| i.abs_diff(first));
             for i in order {
-                let px =
-                    scene::render(0, i as f32 / (LEVELS - 1) as f32, 3, w as usize, h as usize);
+                let px = scene::render(0, i as f32 / (LEVELS - 1) as f32, 3, w as usize, h as usize);
                 if sky.send(Note::Sky(i, px)).is_err() {
                     return;
                 }
             }
         });
-        let found = if mode == Mode::Install {
-            work::installed()
-        } else {
-            None
-        };
-        let old = found.as_ref().map(|(_, v)| {
-            (
-                v.clone(),
-                work::order(v).cmp(&work::order(env!("CARGO_PKG_VERSION"))),
-            )
-        });
+        let found = if mode == Mode::Install { work::installed() } else { None };
+        let old = found.as_ref().map(|(_, v)| (v.clone(), work::order(v).cmp(&work::order(env!("CARGO_PKG_VERSION")))));
         let exe = found.map(|f| f.0);
         // Pemasangan ulang tidak membuat pintasan baru yang mungkin sengaja sudah dihapus.
         let shortcuts = mode == Mode::Install && old.is_none();
         let f = |px: i32, weight: i32, icon: bool| Font::new(px * dpi / 96, weight, icon);
         S.set(Some(Setup {
-            hwnd,
-            dpi,
-            mode,
-            page: Page::Ready,
-            target,
-            lang,
+            hwnd, dpi, mode, page: Page::Ready, target, lang,
             opts: [shortcuts; 2],
-            born: Instant::now(),
-            since: Instant::now(),
-            goal: 0.0,
-            shown: 0.0,
-            end: None,
-            exe,
-            old,
-            rx,
-            tx,
-            sky: (0..LEVELS).map(|_| None).collect(),
-            hits: vec![],
-            hover: None,
-            glow: 0.0,
-            big: f(32, 300, false),
-            head: f(18, 400, false),
-            bold: f(14, 400, false),
-            ui: f(13, 400, false),
-            icon: f(11, 400, true),
+            born: Instant::now(), since: Instant::now(), goal: 0.0, shown: 0.0, end: None, exe, old, rx, tx,
+            sky: (0..LEVELS).map(|_| None).collect(), hits: vec![], hover: None, glow: 0.0,
+            big: f(32, 300, false), head: f(18, 400, false), bold: f(14, 400, false), ui: f(13, 400, false), icon: f(11, 400, true),
         }));
         if mode == Mode::Update {
             with(|s| s.start());
