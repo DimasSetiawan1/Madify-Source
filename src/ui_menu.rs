@@ -25,9 +25,7 @@ impl App {
             let gap = self.s(12);
             let host_x = x + w - host_w;
             let title_right = (host_x - gap - self.s(8)).max(x);
-            let mut title_rect = rect(x, y, title_right - x, h);
-            let mut title_text: Vec<u16> = title.encode_utf16().collect();
-            unsafe { DrawTextW(c.dc, &mut title_text, &mut title_rect, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX); }
+            c.text(title, &rect(x, y, title_right - x, h), &self.fonts.ui, k.text, LEFT);
             let dash_x = title_right + self.s(4);
             c.text("-", &rect(dash_x, y, self.s(8), h), &self.fonts.ui, k.dim, LEFT);
             c.text(host, &rect(host_x, y, host_w, h), &self.fonts.ui, k.text, LEFT);
