@@ -243,11 +243,25 @@ impl App {
             return;
         }
         let w = self.s(width);
-        let h = self.menu_rects(&v, w).last().map_or(0, |r| r.bottom) + self.s(6);
+        let natural_h = self.menu_rects(&v, w).last().map_or(0, |r| r.bottom) + self.s(6);
         let mut p = POINT::default();
         let a = anchor.and_then(|a| self.hits.iter().rev().find(|x| x.1 == a).map(|x| x.0));
+        let fit;
         unsafe {
+            let mut wr = RECT::default();
+            let _ = GetWindowRect(self.hwnd, &mut wr);
+            let mut cr = RECT::default();
+            let _ = GetClientRect(self.hwnd, &mut cr);
+            let mut origin = POINT::default();
+            let _ = ClientToScreen(self.hwnd, &mut origin);
             match a {
+                Some(r) if anchor == Some(Hit::Menu) => {
+                    p = POINT {
+                        x: r.right,
+                        y: r.bottom + self.s(6),
+                    };
+                    let _ = ClientToScreen(self.hwnd, &mut p);
+                }
                 Some(r) => {
                     p = POINT { x: r.right - w, y: r.bottom + self.s(6) };
                     let _ = ClientToScreen(self.hwnd, &mut p);
@@ -259,16 +273,29 @@ impl App {
             let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
             let m = mi.rcWork;
-            if p.y + h > m.bottom {
-                p.y = match a {
-                    Some(r) => p.y - (r.bottom - r.top) - self.s(12) - h,
-                    None => p.y - h,
-                };
-            }
-            p.x = p.x.min(m.right - w).max(m.left);
-            p.y = p.y.min(m.bottom - h).max(m.top);
+            // Batas bawah dan atas: layar kerja, tetapi jangan keluar dari jendela
+            // selama jendela masih lebih besar dari menu.
+            let bottom = m.bottom.min(wr.bottom);
+            let top = m.top.max(wr.top);
+            let available = (bottom - p.y - self.s(6)).max(self.s(1));
+            fit = (available as f32 / natural_h.max(1) as f32).min(1.0).max(0.1);
+            let h = (natural_h as f32 * fit).round() as i32;
+            let right = m.right.min(wr.right);
+            p.x = (p.x - w).clamp(m.left, right - w);
+            p.y = p.y.clamp(top, bottom - h);
         }
-        self.show_pop(Pop { kind: Kind::Menu(v), sel: -1, tag, w, h }, p);
+        let h = (natural_h as f32 * fit).round() as i32;
+        self.show_pop(
+            Pop {
+                kind: Kind::Menu(v),
+                sel: -1,
+                tag,
+                w,
+                h,
+                fit,
+            },
+            p,
+        );
     }
 
     /// Letak setiap butir menu.
@@ -321,7 +348,17 @@ impl App {
         for e in [title, url] {
             unsafe { SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1))); }
         }
-        self.show_pop(Pop { kind: Kind::AddMark { title, url }, sel: 1, tag: 0, w, h }, p);
+        self.show_pop(
+            Pop {
+                kind: Kind::AddMark { title, url },
+                sel: 1,
+                tag: 0,
+                w,
+                h,
+                fit: 1.0,
+            },
+            p,
+        );
         let _ = unsafe { SetFocus(Some(title)) };
     }
 
@@ -347,7 +384,17 @@ impl App {
             let _ = SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(hs.as_ptr() as isize)));
             let _ = SendMessageW(edit, 0x00B1, Some(WPARAM(0)), Some(LPARAM(-1)));
         }
-        self.show_pop(Pop { kind: Kind::Rename { edit, group }, sel: 1, tag: 0, w, h }, p);
+        self.show_pop(
+            Pop {
+                kind: Kind::Rename { edit, group },
+                sel: 1,
+                tag: 0,
+                w,
+                h,
+                fit: 1.0,
+            },
+            p,
+        );
         let _ = unsafe { SetFocus(Some(edit)) };
     }
 
@@ -366,7 +413,17 @@ impl App {
         let p = POINT { x: (r.left + r.right - w) / 2, y: (r.top + r.bottom - h) / 2 };
         // Tindakan yang menghapus sesuatu: fokus awal ada di Batal.
         let sel = if cancel { 0 } else { 1 };
-        self.show_pop(Pop { kind: Kind::Ask(text, ok, ev, cancel), sel, tag: 0, w, h }, p);
+        self.show_pop(
+            Pop {
+                kind: Kind::Ask(text, ok, ev, cancel),
+                sel,
+                tag: 0,
+                w,
+                h,
+                fit: 1.0,
+            },
+            p,
+        );
     }
 
     fn show_pop(&mut self, pop: Pop, p: POINT) {
@@ -416,8 +473,14 @@ impl App {
         let Some(p) = &self.pop else { return -1 };
         match &p.kind {
             Kind::Menu(v) => {
-                let rs = self.menu_rects(v, p.w);
-                (0..v.len()).find(|i| v[*i].ev.is_some() && hit(&rs[*i], x, y)).map_or(-1, |i| i as i32)
+                let rs = self.menu_rects(v, p.w).into_iter().map(|r| RECT {
+                    top: (r.top as f32 * p.fit).round() as i32,
+                    bottom: (r.bottom as f32 * p.fit).round() as i32,
+                    ..r
+                }).collect::<Vec<_>>();
+                (0..v.len())
+                    .find(|i| v[*i].ev.is_some() && hit(&rs[*i], x, y))
+                    .map_or(-1, |i| i as i32)
             }
             Kind::Ask(.., cancel) => {
                 let b = self.ask_buttons(p);
@@ -545,7 +608,12 @@ impl App {
 
     pub fn paint_pop(&self, dc: HDC) {
         let Some(p) = &self.pop else { return };
-        let buf = Surface::new(dc, p.w, p.h);
+        let natural_h = if let Kind::Menu(v) = &p.kind {
+            self.menu_rects(v, p.w).last().map_or(0, |r| r.bottom) + self.s(6)
+        } else {
+            p.h
+        };
+        let buf = Surface::new(dc, p.w, natural_h);
         let c = Canvas::new(buf.dc);
         let k = self.col();
         let s = |v: i32| self.s(v);
@@ -697,6 +765,10 @@ impl App {
                 }
             }
         }
-        buf.copy_to(dc, 0, 0);
+        if p.fit < 1.0 {
+            buf.stretch_to(dc, 0, 0, p.w, p.h);
+        } else {
+            buf.copy_to(dc, 0, 0);
+        }
     }
 }

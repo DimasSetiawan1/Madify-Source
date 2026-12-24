@@ -112,6 +112,7 @@ pub struct Pop {
     tag: u8,
     w: i32,
     h: i32,
+    fit: f32,
 }
 
 pub fn lerp(a: u32, b: u32, t: f32) -> u32 {
