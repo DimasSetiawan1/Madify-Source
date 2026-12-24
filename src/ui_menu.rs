@@ -1,6 +1,44 @@
 //! Menu utama, menu konteks, dialog, dan daftar saran alamat.
 use super::*;
 
+/// Letak menu: (x, y, tinggi, faktor rapat). `anchor` adalah tepi bawah-kiri
+/// tombol pemicu dalam koordinat layar; `cursor` untuk menu klik kanan (None
+/// bila memakai anchor). Menu diatur sejajar kanan dengan tombol, dibalik ke
+/// atas bila tidak muat di bawah, dan diperkecil hanya bila tidak muat di
+/// kedua arah. Tidak pernah panik: semua batas dijaga `min`/`max` biasa.
+fn place_menu(w: i32, natural_h: i32, anchor: Option<POINT>, cursor: Option<POINT>, work: RECT, gap: i32) -> (i32, i32, i32, f32) {
+    let need = natural_h.max(1);
+    // Titik awal: tepi kanan tombol (sejajar kanan) atau posisi kursor.
+    let (mut x, top_y, anchor_bottom) = match (anchor, cursor) {
+        (Some(a), _) => (a.x - w, a.y + gap, a.y),
+        (None, Some(c)) => (c.x - w, c.y, c.y - gap),
+        (None, None) => (work.right - w, work.top, work.top),
+    };
+    // Tidak melewati sisi kiri/kanan layar kerja.
+    let max_x = (work.right - w).max(work.left);
+    x = x.clamp(work.left, max_x);
+    // Ruang di bawah dan di atas titik pemicu.
+    let below = (work.bottom - top_y).max(0);
+    let above = (anchor_bottom - work.top).max(0);
+    let (y, h, fit) = if need <= below {
+        // Muat di bawah: pakai ukuran penuh.
+        (top_y, need, 1.0)
+    } else if need <= above {
+        // Tidak muat di bawah tetapi muat di atas: balik ke atas.
+        (anchor_bottom - gap - need, need, 1.0)
+    } else {
+        // Tidak muat di kedua arah: pakai ruang yang lebih lega lalu rapatkan.
+        let room = below.max(above).max(1);
+        let fit = (room as f32 / need as f32).clamp(0.1, 1.0);
+        let h = (need as f32 * fit).round() as i32;
+        let y = if below >= above { top_y } else { (anchor_bottom - gap - h).max(work.top) };
+        (y, h, fit)
+    };
+    // Jaga agar menu tidak keluar dari layar kerja.
+    let y = y.min(work.bottom - h).max(work.top);
+    (x, y, h, fit)
+}
+
 impl App {
     pub fn paint_suggest(&self, dc: HDC) {
         let mut r = RECT::default();
@@ -242,58 +280,25 @@ impl App {
         }
         let w = self.s(width);
         let natural_h = self.menu_rects(&v, w).last().map_or(0, |r| r.bottom) + self.s(6);
-        let mut p = POINT::default();
+        let gap = self.s(6);
         let a = anchor.and_then(|a| self.hits.iter().rev().find(|x| x.1 == a).map(|x| x.0));
-        let fit;
-        unsafe {
-            let mut wr = RECT::default();
-            let _ = GetWindowRect(self.hwnd, &mut wr);
-            let mut cr = RECT::default();
-            let _ = GetClientRect(self.hwnd, &mut cr);
+        let (x, y, h, fit) = unsafe {
+            // Titik pemicu dalam koordinat layar: tepi kanan-bawah tombol, atau kursor.
             let mut origin = POINT::default();
             let _ = ClientToScreen(self.hwnd, &mut origin);
-            match a {
-                Some(r) if anchor == Some(Hit::Menu) => {
-                    p = POINT {
-                        x: r.right,
-                        y: r.bottom + self.s(6),
-                    };
-                    let _ = ClientToScreen(self.hwnd, &mut p);
-                }
-                Some(r) => {
-                    p = POINT { x: r.right - w, y: r.bottom + self.s(6) };
-                    let _ = ClientToScreen(self.hwnd, &mut p);
-                }
-                None => {
-                    let _ = GetCursorPos(&mut p);
-                }
-            }
+            let anchor_pt = a.map(|r| POINT { x: origin.x + r.right, y: origin.y + r.bottom });
+            let cursor = if a.is_none() {
+                let mut c = POINT::default();
+                let _ = GetCursorPos(&mut c);
+                Some(c)
+            } else {
+                None
+            };
             let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
-            let m = mi.rcWork;
-            // Batas bawah dan atas: layar kerja, tetapi jangan keluar dari jendela
-            // selama jendela masih lebih besar dari menu.
-            let bottom = m.bottom.min(wr.bottom);
-            let top = m.top.max(wr.top);
-            let available = (bottom - p.y - self.s(6)).max(self.s(1));
-            fit = (available as f32 / natural_h.max(1) as f32).min(1.0).max(0.1);
-            let h = (natural_h as f32 * fit).round() as i32;
-            let right = m.right.min(wr.right);
-            p.x = (p.x - w).clamp(m.left, right - w);
-            p.y = p.y.clamp(top, bottom - h);
-        }
-        let h = (natural_h as f32 * fit).round() as i32;
-        self.show_pop(
-            Pop {
-                kind: Kind::Menu(v),
-                sel: -1,
-                tag,
-                w,
-                h,
-                fit,
-            },
-            p,
-        );
+            place_menu(w, natural_h, anchor_pt, cursor, mi.rcWork, gap)
+        };
+        self.show_pop(Pop { kind: Kind::Menu(v), sel: -1, tag, w, h, fit }, POINT { x, y });
     }
 
     /// Letak setiap butir menu.
@@ -768,5 +773,67 @@ impl App {
         } else {
             buf.copy_to(dc, 0, 0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn work() -> RECT {
+        RECT { left: 0, top: 0, right: 1920, bottom: 1040 }
+    }
+
+    #[test]
+    fn menu_sejajar_kanan_dengan_tombol() {
+        // Tepi kanan menu sama dengan tepi kanan tombol pemicu.
+        let btn = POINT { x: 500, y: 100 };
+        let (x, y, h, fit) = place_menu(300, 200, Some(btn), None, work(), 6);
+        assert_eq!(x + 300, 500);
+        assert_eq!(y, 106);
+        assert_eq!(h, 200);
+        assert_eq!(fit, 1.0);
+    }
+
+    #[test]
+    fn menu_klik_kanan_di_kursor() {
+        // Klik kanan: tepi kiri menu di posisi kursor.
+        let cur = POINT { x: 400, y: 300 };
+        let (x, y, h, fit) = place_menu(200, 150, None, Some(cur), work(), 6);
+        assert_eq!(x, 200);
+        assert_eq!(y, 300);
+        assert_eq!(h, 150);
+        assert_eq!(fit, 1.0);
+    }
+
+    #[test]
+    fn menu_membalik_ke_atas_bila_tidak_muat() {
+        // Tombol di dekat bawah layar: menu muat di atas, balik ke atas ukuran penuh.
+        let btn = POINT { x: 600, y: 1000 };
+        let (_, y, h, fit) = place_menu(300, 200, Some(btn), None, work(), 6);
+        assert_eq!(fit, 1.0);
+        assert_eq!(h, 200);
+        assert_eq!(y, 1000 - 6 - 200);
+        assert!(y >= 0);
+    }
+
+    #[test]
+    fn menu_diperkecil_bila_tidak_muat_kedua_arah() {
+        // Layar pendek: 300 tinggi, tombol di tengah: tak muat di bawah maupun atas.
+        let small = RECT { left: 0, top: 0, right: 800, bottom: 300 };
+        let btn = POINT { x: 400, y: 160 };
+        let (_, y, h, fit) = place_menu(200, 400, Some(btn), None, small, 6);
+        assert!(fit < 1.0);
+        assert!(h < 400);
+        assert!(y >= 0 && y + h <= small.bottom);
+    }
+
+    #[test]
+    fn menu_tidak_pernah_panic_pada_batas_aneh() {
+        // Lebar menu melebihi layar, tinggi nol, dan titik di luar layar tidak boleh panik.
+        let tiny = RECT { left: 0, top: 0, right: 10, bottom: 10 };
+        let _ = place_menu(500, 0, Some(POINT { x: 9999, y: 9999 }), None, tiny, 6);
+        let _ = place_menu(500, 0, None, Some(POINT { x: -500, y: -500 }), tiny, 6);
+        let _ = place_menu(0, -5, None, None, tiny, 6);
     }
 }
