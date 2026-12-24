@@ -507,6 +507,8 @@ pub struct App {
     /// Isi kotak alamat apa adanya terakhir, termasuk akhiran terseleksi.
     last_all: String,
     log_source: Option<u64>,
+    /// Perekaman Runtime sudah menyala untuk tab sumber.
+    log_capturing: bool,
     minimized: bool,
     page_full: bool,
     user_full: bool,
@@ -693,6 +695,7 @@ impl App {
             last_typed: String::new(),
             last_all: String::new(),
             log_source: None,
+            log_capturing: false,
             minimized: false,
             page_full: false,
             user_full: false,
@@ -907,14 +910,18 @@ impl App {
         self.tabs.len() - 1
     }
 
+    /// Apakah tab Log konsol sedang ada? Selama ada, tab sumber direkam terus
+    /// walaupun tab lain yang aktif.
+    fn log_tab_open(&self) -> bool {
+        self.tabs.iter().any(|t| t.page == Page::Logs)
+    }
+
     fn activate(&mut self, i: usize) {
         let i = i.min(self.tabs.len() - 1);
-        if self.tabs[self.active].page == Page::Logs && i != self.active {
-            self.stop_log_capture();
-        }
         self.cur().seen = Instant::now();
         self.active = i;
-        if self.tabs[i].page == Page::Logs {
+        // Perekaman sumber log ikut tab Log yang ada, bukan tab yang aktif.
+        if self.log_tab_open() {
             self.resume_log_capture();
         }
         if self.tabs[i].group != 0 {
@@ -1087,14 +1094,15 @@ impl App {
     }
 
     fn navigate(&mut self, url: &str) {
-        if self.cur().page == Page::Logs && !url.starts_with("madify://logs") {
-            self.stop_log_capture();
-        }
         self.typed = false;
         self.hide_suggest();
         self.scroll = 0;
         if url.to_ascii_lowercase().starts_with("madify://") {
             self.cur().page = Page::from_url(url);
+            // Tab Log hilang bila tab ini sendiri berpindah halaman: hentikan rekamannya.
+            if !self.log_tab_open() {
+                self.stop_log_capture();
+            }
             self.entered_page();
         } else {
             let icon = self.icons.get(host_of(url)).cloned();
@@ -1114,6 +1122,9 @@ impl App {
                 }
                 None => self.ensure_view(self.active),
             }
+            if !self.log_tab_open() {
+                self.stop_log_capture();
+            }
         }
         self.focus_content();
     }
@@ -1126,26 +1137,15 @@ impl App {
             let source = self.cur().id;
             // Hanya satu tab Log konsol: pindah ke tab yang ada lalu ganti sumbernya.
             if let Some(i) = find_log_tab(&self.tabs.iter().map(|t| t.page).collect::<Vec<_>>()) {
-                if self.log_source != Some(source) {
-                    // Lepas perekaman tab sumber lama, arahkan ke tab asal sekarang.
-                    self.stop_log_capture();
-                    set_log_source(&mut self.log_source, source);
-                    if let Some(view) = self.index(source).and_then(|s| self.tabs[s].view.as_ref()) {
-                        view.runtime(true);
-                    }
-                }
+                self.set_log_source(source);
                 self.activate(i);
                 return;
             }
-            self.stop_log_capture();
-            set_log_source(&mut self.log_source, source);
-            if let Some(view) = self.cur().view.as_ref() {
-                view.runtime(true);
-            }
+            self.set_log_source(source);
             self.open_new("madify://logs");
             return;
         }
-        if self.cur().page == Page::Logs { self.stop_log_capture(); }
+        // Pindah ke halaman lain tidak menghentikan perekaman; tab Log tetap ada.
         let url = p.info().map_or("madify://home", |x| x.1);
         if let Some(i) = self.tabs.iter().position(|t| t.page == p) {
             self.activate(i);
@@ -1156,7 +1156,23 @@ impl App {
         }
     }
 
+    /// Ganti tab sumber log: lepas perekaman sumber lama, mulai sumber baru.
+    fn set_log_source(&mut self, source: u64) {
+        if self.log_source == Some(source) {
+            return;
+        }
+        self.stop_log_capture();
+        set_log_source(&mut self.log_source, source);
+        // Hanya rekam bila tab Log memang ada; selain itu belum ada yang menampilkannya.
+        if self.log_tab_open() {
+            self.resume_log_capture();
+        }
+    }
+
     fn stop_log_capture(&mut self) {
+        if !self.log_capturing {
+            return;
+        }
         if let Some(source) = self.log_source {
             if let Some(i) = self.index(source) {
                 if let Some(view) = self.tabs[i].view.as_ref() {
@@ -1164,12 +1180,19 @@ impl App {
                 }
             }
         }
+        self.log_capturing = false;
     }
 
+    /// Nyalakan perekaman hanya bila belum menyala, supaya pesan tidak dobel
+    /// karena `Runtime.enable` dipanggil berkali-kali.
     fn resume_log_capture(&mut self) {
+        if self.log_capturing {
+            return;
+        }
         if let Some(i) = self.log_source.and_then(|id| self.index(id)) {
             if let Some(view) = self.tabs[i].view.as_ref() {
                 view.runtime(true);
+                self.log_capturing = true;
             }
         }
     }
@@ -1185,9 +1208,6 @@ impl App {
             return;
         }
         let closing_id = self.tabs[i].id;
-        if self.tabs[i].page == Page::Logs {
-            self.stop_log_capture();
-        }
         if self.log_source == Some(closing_id) {
             if let Some(view) = self.tabs[i].view.as_ref() {
                 view.runtime(false);
@@ -1195,6 +1215,11 @@ impl App {
             self.log_source = None;
         }
         let t = self.tabs.remove(i);
+        if t.page == Page::Logs {
+            // Tab Log ditutup: perekaman berhenti.
+            self.stop_log_capture();
+            self.log_source = None;
+        }
         if t.page == Page::Web && t.burn.is_none() {
             self.closed.push((t.url.clone(), t.title.clone()));
             if self.closed.len() > 25 {
@@ -1355,11 +1380,10 @@ impl App {
             Ev::EnvReady(Err(e)) => self.env_failed(&e),
             Ev::ViewReady(id, r) => self.view_ready(id, r),
             Ev::Log(id, line) => {
-                if self.tabs[self.active].page == Page::Logs {
-                    if let Some(i) = self.index(id) {
-                        let logs = &mut self.tabs[i].logs;
-                        store_source_log(self.log_source, id, logs, line);
-                    }
+                // Selama tab Log ada, log tab sumber direkam walau tab lain aktif.
+                if let Some(i) = self.index(id) {
+                    let logs = &mut self.tabs[i].logs;
+                    store_source_log(self.log_source, id, logs, line);
                 }
             }
             Ev::ClearLogs => {
@@ -1926,8 +1950,10 @@ impl App {
                 t.creating = false;
                 t.shown = false;
                 t.view = Some(v);
-                if self.log_source == Some(id) && self.tabs[self.active].page == Page::Logs {
-                    if let Some(view) = self.tabs[i].view.as_ref() { view.runtime(true); }
+                if self.log_source == Some(id) && self.log_tab_open() {
+                    // View dibuat ulang: nyalakan perekaman untuk view baru ini.
+                    self.log_capturing = false;
+                    self.resume_log_capture();
                 }
                 // Ekstensi disiapkan sebelum halaman pertama dimuat.
                 if normal && !std::mem::replace(&mut self.extension.synced, true) {
@@ -2124,9 +2150,10 @@ impl App {
             }
         }
         let policy = SleepPolicy::new(&self.set, total);
-        let logs_open = self.tabs[self.active].page == Page::Logs;
+        let log_open = self.log_tab_open();
         for (i, t) in self.tabs.iter_mut().enumerate() {
-            if self.log_source == Some(t.id) && logs_open {
+            // Tab sumber log tidak boleh ditidurkan selama tab Log ada.
+            if self.log_source == Some(t.id) && log_open {
                 t.seen = Instant::now();
                 continue;
             }
@@ -2679,7 +2706,7 @@ mod tests {
             last_death: None, tabs: vec![], active: 0, next_id: 1, closed: vec![], icons: HashMap::new(),
             fav_bytes: HashMap::new(), groups: vec![], modals: vec![], dpi: 96, fonts: Fonts::new(96), dark: true,
             edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, scroll: 0,
-            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), completion_target: String::new(), completion_off: false, last_typed: String::new(), last_all: String::new(), log_source: None, minimized: false,
+            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), completion_target: String::new(), completion_off: false, last_typed: String::new(), last_all: String::new(), log_source: None, log_capturing: false, minimized: false,
             page_full: false, user_full: false, windowed: None, wall: None, painting: None, mem: vec![],
             minute: 99, content: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
             tog: [0.0; 6], side_scroll: 0, offer_w: 0, side_seen: 0, place: None, is_default: false, spin: 0.0,
@@ -2731,6 +2758,52 @@ mod tests {
         assert!(store_source_log(source, 42, &mut second, "source message".into()));
         assert!(first.is_empty());
         assert_eq!(second, vec!["source message"]);
+    }
+
+    #[test]
+    fn rekaman_log_jalan_selama_tab_log_ada() {
+        let mut a = app();
+        a.tabs.push(tab(1, "https://a.test/"));
+        a.tabs.push(tab(2, "https://b.test/"));
+        a.active = 0;
+        // Belum ada tab Log: tak ada yang direkam.
+        assert!(!a.log_tab_open());
+        // Buka sumber: hanya aktif bila tab Log ada.
+        a.set_log_source(1);
+        assert_eq!(a.log_source, Some(1));
+        assert!(!a.log_capturing);
+        // Tab Log dibuat: sumber tetap tahan tidur walau tab lain jadi aktif.
+        a.tabs.push(tab(3, "madify://logs"));
+        a.tabs[2].page = Page::Logs;
+        a.active = 1; // tab lain aktif
+        assert!(a.log_tab_open());
+        // Sumber log tidak terpengaruh tab aktif: log tab sumber tetap tersimpan.
+        let mut logs = Vec::new();
+        assert!(store_source_log(a.log_source, 1, &mut logs, "halo".into()));
+        assert!(!store_source_log(a.log_source, 2, &mut logs, "tab lain".into()));
+        assert_eq!(logs, vec!["halo"]);
+        // Ganti sumber: hanya sumber baru yang direkam.
+        a.set_log_source(2);
+        let mut logs = Vec::new();
+        assert!(!store_source_log(a.log_source, 1, &mut logs, "lama".into()));
+        assert!(store_source_log(a.log_source, 2, &mut logs, "baru".into()));
+        assert_eq!(logs, vec!["baru"]);
+    }
+
+    #[test]
+    fn rekaman_log_berhenti_saat_tab_log_ditutup() {
+        let mut a = app();
+        a.tabs.push(tab(1, "https://a.test/"));
+        a.tabs.push(tab(2, "madify://logs"));
+        a.tabs[1].page = Page::Logs;
+        a.active = 0;
+        a.set_log_source(1);
+        assert!(a.log_tab_open());
+        // Tutup tab Log (indeks 1): tab Log hilang dan log_source dikosongkan.
+        a.close(1, true);
+        assert!(!a.log_tab_open());
+        assert_eq!(a.log_source, None);
+        assert!(!a.log_capturing);
     }
 
     #[test]
