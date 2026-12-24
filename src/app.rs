@@ -208,6 +208,12 @@ fn set_log_source(source: &mut Option<u64>, active_id: u64) {
     *source = Some(active_id);
 }
 
+fn store_source_log(source: Option<u64>, tab_id: u64, logs: &mut Vec<String>, line: String) -> bool {
+    if source != Some(tab_id) { return false; }
+    push_log(logs, line);
+    true
+}
+
 fn inline_completion(input: &str, candidates: &[Bookmark]) -> String {
     let input = input.trim();
     candidates.iter().find_map(|bookmark| {
@@ -1273,10 +1279,10 @@ impl App {
             Ev::EnvReady(Err(e)) => self.env_failed(&e),
             Ev::ViewReady(id, r) => self.view_ready(id, r),
             Ev::Log(id, line) => {
-                if self.log_source == Some(id) && self.tabs[self.active].page == Page::Logs {
+                if self.tabs[self.active].page == Page::Logs {
                     if let Some(i) = self.index(id) {
                         let logs = &mut self.tabs[i].logs;
-                        push_log(logs, line);
+                        store_source_log(self.log_source, id, logs, line);
                     }
                 }
             }
@@ -2237,13 +2243,15 @@ impl App {
         let old = unsafe { SelectObject(dc, self.fonts.bold.0.into()) };
         unsafe {
             SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, COLORREF(0x00ff_0000));
+            SetTextColor(dc, COLORREF(self.col().dim));
             let prefix: Vec<u16> = typed.encode_utf16().collect();
             let mut size = SIZE::default();
             let _ = GetTextExtentPoint32W(dc, &prefix, &mut size);
             let margins = SendMessageW(self.edit, 0x00D4 /* EM_GETMARGINS */, Some(WPARAM(0)), Some(LPARAM(0))).0 as u32;
             let left_margin = (margins & 0xFFFF) as i32;
-            let mut r = RECT { left: left_margin + size.cx, top: 0, right: i32::MAX / 2, bottom: i32::MAX / 2 };
+            let mut bounds = RECT::default();
+            let _ = GetClientRect(self.edit, &mut bounds);
+            let mut r = RECT { left: left_margin + size.cx, top: bounds.top, right: bounds.right, bottom: bounds.bottom };
             let mut suffix: Vec<u16> = self.completion.encode_utf16().collect();
             let _ = DrawTextW(dc, &mut suffix, &mut r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
             let _ = SelectObject(dc, old);
@@ -2595,8 +2603,8 @@ mod tests {
         assert_eq!(source, Some(42));
         let mut first = Vec::new();
         let mut second = Vec::new();
-        if source == Some(7) { push_log(&mut first, "wrong tab".into()); }
-        if source == Some(42) { push_log(&mut second, "source message".into()); }
+        assert!(!store_source_log(source, 7, &mut first, "wrong tab".into()));
+        assert!(store_source_log(source, 42, &mut second, "source message".into()));
         assert!(first.is_empty());
         assert_eq!(second, vec!["source message"]);
     }
