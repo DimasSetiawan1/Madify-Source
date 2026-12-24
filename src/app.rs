@@ -210,6 +210,11 @@ fn set_log_source(source: &mut Option<u64>, active_id: u64) {
     *source = Some(active_id);
 }
 
+/// Indeks tab Log konsol yang sudah ada, bila ada. Hanya boleh satu.
+fn find_log_tab(pages: &[Page]) -> Option<usize> {
+    pages.iter().position(|p| *p == Page::Logs)
+}
+
 fn store_source_log(source: Option<u64>, tab_id: u64, logs: &mut Vec<String>, line: String) -> bool {
     if source != Some(tab_id) { return false; }
     push_log(logs, line);
@@ -1119,6 +1124,19 @@ impl App {
                 return;
             }
             let source = self.cur().id;
+            // Hanya satu tab Log konsol: pindah ke tab yang ada lalu ganti sumbernya.
+            if let Some(i) = find_log_tab(&self.tabs.iter().map(|t| t.page).collect::<Vec<_>>()) {
+                if self.log_source != Some(source) {
+                    // Lepas perekaman tab sumber lama, arahkan ke tab asal sekarang.
+                    self.stop_log_capture();
+                    set_log_source(&mut self.log_source, source);
+                    if let Some(view) = self.index(source).and_then(|s| self.tabs[s].view.as_ref()) {
+                        view.runtime(true);
+                    }
+                }
+                self.activate(i);
+                return;
+            }
             self.stop_log_capture();
             set_log_source(&mut self.log_source, source);
             if let Some(view) = self.cur().view.as_ref() {
@@ -2713,6 +2731,21 @@ mod tests {
         assert!(store_source_log(source, 42, &mut second, "source message".into()));
         assert!(first.is_empty());
         assert_eq!(second, vec!["source message"]);
+    }
+
+    #[test]
+    fn hanya_satu_tab_log_konsol() {
+        // Belum ada tab Log: pembukaan berikutnya membuat tab baru.
+        assert_eq!(find_log_tab(&[Page::Web, Page::History]), None);
+        // Sudah ada tab Log di tengah: pindah ke tab itu, bukan membuat yang baru.
+        let pages = [Page::Web, Page::Logs, Page::Settings];
+        assert_eq!(find_log_tab(&pages), Some(1));
+        // Sumber log diganti ke tab asal yang aktif.
+        let mut source = None;
+        set_log_source(&mut source, 7);
+        assert_eq!(source, Some(7));
+        set_log_source(&mut source, 9);
+        assert_eq!(source, Some(9));
     }
 
     #[test]
