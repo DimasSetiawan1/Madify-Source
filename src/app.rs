@@ -221,6 +221,18 @@ fn store_source_log(source: Option<u64>, tab_id: u64, logs: &mut Vec<String>, li
     true
 }
 
+/// Terapkan sekumpulan pesan konsol sekaligus: hanya pesan dari tab sumber yang
+/// masuk, lalu kembalikan true bila ada yang berubah (untuk satu kali gambar ulang).
+fn apply_log_batch(source: Option<u64>, batch: Vec<(u64, String)>, logs: &mut Vec<String>) -> bool {
+    let mut changed = false;
+    for (id, line) in batch {
+        if store_source_log(source, id, logs, line) {
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn inline_completion(input: &str, marks: &[Bookmark], history: &[Visit]) -> (String, String) {
     store::host_completion(input, marks, history)
 }
@@ -530,6 +542,8 @@ pub struct App {
     log_source: Option<u64>,
     /// Perekaman Runtime sudah menyala untuk tab sumber.
     log_capturing: bool,
+    /// Ada pesan konsol baru yang menunggu digambar sekali (batching).
+    log_pending: bool,
     minimized: bool,
     page_full: bool,
     user_full: bool,
@@ -605,7 +619,19 @@ pub fn drain() {
             }
             Some(std::mem::take(&mut app.modals))
         });
-        let Some(modals) = modals else { return };
+        let Some(modals) = modals else {
+            // Antrean habis: gambar ulang sekali untuk pesan konsol yang menumpuk.
+            APP.with(|a| {
+                if let Ok(mut a) = a.try_borrow_mut() {
+                    if let Some(app) = a.as_mut() {
+                        if std::mem::take(&mut app.log_pending) {
+                            let _ = unsafe { InvalidateRect(Some(app.hwnd), None, false) };
+                        }
+                    }
+                }
+            });
+            return;
+        };
         for m in modals {
             run_modal(m);
         }
@@ -724,6 +750,7 @@ impl App {
             last_all: String::new(),
             log_source: None,
             log_capturing: false,
+            log_pending: false,
             minimized: false,
             page_full: false,
             user_full: false,
@@ -1434,8 +1461,13 @@ impl App {
                 // Selama tab Log ada, log tab sumber direkam walau tab lain aktif.
                 if let Some(i) = self.index(id) {
                     let logs = &mut self.tabs[i].logs;
-                    store_source_log(self.log_source, id, logs, line);
+                    if apply_log_batch(self.log_source, vec![(id, line)], logs) {
+                        self.log_pending = true;
+                    }
                 }
+                // Pesan konsol beruntun: jangan gambar ulang tiap pesan; drain akan
+                // menggambar sekali setelah semua kejadian dalam antrean selesai.
+                paint = false;
             }
             Ev::ClearLogs => {
                 if let Some(i) = self.log_source.and_then(|id| self.index(id)) {
@@ -2770,7 +2802,7 @@ mod tests {
             last_death: None, tabs: vec![], active: 0, next_id: 1, closed: vec![], icons: HashMap::new(),
             fav_bytes: HashMap::new(), groups: vec![], modals: vec![], dpi: 96, fonts: Fonts::new(96), dark: true,
             edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, scroll: 0,
-            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), completion_target: String::new(), completion_off: false, last_typed: String::new(), last_all: String::new(), log_source: None, log_capturing: false, minimized: false,
+            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), completion_target: String::new(), completion_off: false, last_typed: String::new(), last_all: String::new(), log_source: None, log_capturing: false, log_pending: false, minimized: false,
             page_full: false, user_full: false, windowed: None, wall: None, frame: None, side_frame: None, bar_frame: None, painting: None, mem: vec![],
             minute: 99, content: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
             tog: [0.0; 6], side_scroll: 0, offer_w: 0, side_seen: 0, place: None, is_default: false, spin: 0.0,
@@ -2885,6 +2917,21 @@ mod tests {
         assert!(!suffix_still_selected("speedtes", Some((typed, n - 1)), target));
         // Tanpa saran: tidak bisa diterima.
         assert!(!suffix_still_selected(target, Some((typed, n)), ""));
+    }
+
+    #[test]
+    fn pesan_konsol_beruntun_digabung_satu_pembaruan() {
+        let mut logs = Vec::new();
+        // Beberapa pesan beruntun dari tab sumber diterapkan sekaligus, sekali gambar ulang.
+        let batch = vec![(9, "a".to_string()), (7, "bukan sumber".to_string()), (9, "b".to_string()), (9, "c".to_string())];
+        let changed = apply_log_batch(Some(9), batch, &mut logs);
+        assert!(changed);
+        assert_eq!(logs, vec!["a", "b", "c"]);
+        // Tidak ada pesan dari sumber: tidak ada perubahan, tidak perlu gambar ulang.
+        assert!(!apply_log_batch(Some(9), vec![(7, "x".into()), (8, "y".into())], &mut logs));
+        assert_eq!(logs.len(), 3);
+        // Tanpa sumber: tidak ada yang masuk.
+        assert!(!apply_log_batch(None, vec![(9, "z".into())], &mut logs));
     }
 
     #[test]
