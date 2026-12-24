@@ -249,6 +249,16 @@ fn decide_completion_off(last_typed: &str, typed: &str, all: &str, prev_all: &st
     off
 }
 
+/// Apa yang dibuka Enter: alamat saran yang disorot, atau teks yang terlihat di
+/// kotak alamat apa adanya (termasuk akhiran saran yang terseleksi).
+/// `selected` adalah URL saran yang sedang disorot panah, bila ada.
+fn enter_target(visible: &str, selected: Option<&str>) -> String {
+    match selected {
+        Some(u) if !u.is_empty() => u.to_string(),
+        _ => visible.to_string(),
+    }
+}
+
 /// Keputusan menampilkan saran: (teks terlihat, akhiran terseleksi).
 fn completion_decision(typed: &str, marks: &[Bookmark], history: &[Visit], off: bool) -> Option<(String, String)> {
     if off {
@@ -1683,18 +1693,12 @@ impl App {
                 paint = false;
             }
             Ev::UrlEnter => {
-                if self.sugg_sel >= 0 && (self.sugg_sel as usize) < self.sugg.len() {
-                    let u = self.sugg[self.sugg_sel as usize].url.clone();
+                let selected = (self.sugg_sel >= 0 && (self.sugg_sel as usize) < self.sugg.len())
+                    .then(|| self.sugg[self.sugg_sel as usize].url.clone());
+                let target = enter_target(&self.visible_edit_text(), selected.as_deref());
+                if !target.trim().is_empty() && !self.typed_dns(&target) {
+                    let u = store::resolve(&target, self.set.engine);
                     self.navigate(&u);
-                } else {
-                    // Buka persis apa yang terlihat di kotak alamat, termasuk akhiran saran.
-                    let typed = self.visible_edit_text();
-                    if !typed.trim().is_empty() {
-                        if !self.typed_dns(&typed) {
-                            let u = store::resolve(&typed, self.set.engine);
-                            self.navigate(&u);
-                        }
-                    }
                 }
             }
             Ev::UrlTab => {
@@ -2315,16 +2319,10 @@ impl App {
         Some((start, end))
     }
 
-    /// Teks yang tampak oleh pengguna: teks kotak alamat tanpa akhiran saran yang terseleksi.
+    /// Seluruh teks yang tampak di kotak alamat, termasuk akhiran saran yang
+    /// terseleksi: teks kotak alamat apa adanya.
     fn visible_edit_text(&self) -> String {
-        let all = self.edit_text();
-        match self.edit_selection() {
-            Some((start, end)) if start < end && end as usize <= all.encode_utf16().count() => {
-                let units: Vec<u16> = all.encode_utf16().collect();
-                String::from_utf16_lossy(&units[..start as usize])
-            }
-            _ => all,
-        }
+        self.edit_text()
     }
 
     /// Terima saran: jadikan teks kotak alamat, kursor pindah ke ujung.
@@ -2777,6 +2775,20 @@ mod tests {
             all.clear();
             assert!(off, "menghapus semua tetap menolak saran");
         }
+    }
+
+    #[test]
+    fn enter_membuka_teks_terlihat_dan_saran_terpilih() {
+        // Tanpa saran disorot: Enter membuka teks yang tampak di kotak alamat.
+        assert_eq!(enter_target("speedtest.net", None), "speedtest.net");
+        // Ctrl+L: seluruh alamat terseleksi, Enter membuka alamat itu lagi.
+        assert_eq!(enter_target("https://contoh.test/a", None), "https://contoh.test/a");
+        // Setelah mengetik lalu Backspace: hanya teks yang tersisa yang dibuka.
+        assert_eq!(enter_target("contoh", None), "contoh");
+        // Saran yang disorot dengan panah menang selama ada.
+        assert_eq!(enter_target("speedtest.net", Some("https://contoh.test/")), "https://contoh.test/");
+        // Alamat saran kosong berarti kembali ke teks terlihat.
+        assert_eq!(enter_target("speedtest.net", Some("")), "speedtest.net");
     }
 
     #[test]
