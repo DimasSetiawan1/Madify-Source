@@ -204,6 +204,10 @@ fn push_log(logs: &mut Vec<String>, line: String) {
     if logs.len() > 200 { logs.remove(0); }
 }
 
+fn set_log_source(source: &mut Option<u64>, active_id: u64) {
+    *source = Some(active_id);
+}
+
 fn inline_completion(input: &str, candidates: &[Bookmark]) -> String {
     let input = input.trim();
     candidates.iter().find_map(|bookmark| {
@@ -437,6 +441,7 @@ pub struct App {
     sugg: Vec<Bookmark>,
     sugg_sel: i32,
     completion: String,
+    log_source: Option<u64>,
     minimized: bool,
     page_full: bool,
     user_full: bool,
@@ -618,6 +623,7 @@ impl App {
             sugg: vec![],
             sugg_sel: -1,
             completion: String::new(),
+            log_source: None,
             minimized: false,
             page_full: false,
             user_full: false,
@@ -834,8 +840,14 @@ impl App {
 
     fn activate(&mut self, i: usize) {
         let i = i.min(self.tabs.len() - 1);
+        if self.tabs[self.active].page == Page::Logs && i != self.active {
+            self.stop_log_capture();
+        }
         self.cur().seen = Instant::now();
         self.active = i;
+        if self.tabs[i].page == Page::Logs {
+            self.resume_log_capture();
+        }
         if self.tabs[i].group != 0 {
             if let Some(g) = self.groups.get_mut(self.tabs[i].group as usize - 1) {
                 g.collapsed = false;
@@ -1006,6 +1018,9 @@ impl App {
     }
 
     fn navigate(&mut self, url: &str) {
+        if self.cur().page == Page::Logs && !url.starts_with("madify://logs") {
+            self.stop_log_capture();
+        }
         self.typed = false;
         self.hide_suggest();
         self.scroll = 0;
@@ -1035,6 +1050,20 @@ impl App {
     }
 
     fn open_page(&mut self, p: Page) {
+        if p == Page::Logs {
+            if self.cur().page == Page::Logs {
+                return;
+            }
+            let source = self.cur().id;
+            self.stop_log_capture();
+            set_log_source(&mut self.log_source, source);
+            if let Some(view) = self.cur().view.as_ref() {
+                view.runtime(true);
+            }
+            self.open_new("madify://logs");
+            return;
+        }
+        if self.cur().page == Page::Logs { self.stop_log_capture(); }
         let url = p.info().map_or("madify://home", |x| x.1);
         if let Some(i) = self.tabs.iter().position(|t| t.page == p) {
             self.activate(i);
@@ -1042,6 +1071,24 @@ impl App {
             self.navigate(url);
         } else {
             self.open_new(url);
+        }
+    }
+
+    fn stop_log_capture(&mut self) {
+        if let Some(source) = self.log_source {
+            if let Some(i) = self.index(source) {
+                if let Some(view) = self.tabs[i].view.as_ref() {
+                    view.runtime(false);
+                }
+            }
+        }
+    }
+
+    fn resume_log_capture(&mut self) {
+        if let Some(i) = self.log_source.and_then(|id| self.index(id)) {
+            if let Some(view) = self.tabs[i].view.as_ref() {
+                view.runtime(true);
+            }
         }
     }
 
@@ -1054,6 +1101,16 @@ impl App {
         if self.tabs.len() == 1 {
             self.quit();
             return;
+        }
+        let closing_id = self.tabs[i].id;
+        if self.tabs[i].page == Page::Logs {
+            self.stop_log_capture();
+        }
+        if self.log_source == Some(closing_id) {
+            if let Some(view) = self.tabs[i].view.as_ref() {
+                view.runtime(false);
+            }
+            self.log_source = None;
         }
         let t = self.tabs.remove(i);
         if t.page == Page::Web && t.burn.is_none() {
@@ -1216,12 +1273,18 @@ impl App {
             Ev::EnvReady(Err(e)) => self.env_failed(&e),
             Ev::ViewReady(id, r) => self.view_ready(id, r),
             Ev::Log(id, line) => {
-                if self.tabs.get(self.active).is_some_and(|t| t.id == id) {
-                    let logs = &mut self.tabs[self.active].logs;
-                    push_log(logs, line);
+                if self.log_source == Some(id) && self.tabs[self.active].page == Page::Logs {
+                    if let Some(i) = self.index(id) {
+                        let logs = &mut self.tabs[i].logs;
+                        push_log(logs, line);
+                    }
                 }
             }
-            Ev::ClearLogs => self.tabs[self.active].logs.clear(),
+            Ev::ClearLogs => {
+                if let Some(i) = self.log_source.and_then(|id| self.index(id)) {
+                    self.tabs[i].logs.clear();
+                }
+            }
             Ev::EngineDied => {
                 if self.env.take().is_some() {
                     self.extension.pop = None;
@@ -1773,6 +1836,9 @@ impl App {
                 t.creating = false;
                 t.shown = false;
                 t.view = Some(v);
+                if self.log_source == Some(id) && self.tabs[self.active].page == Page::Logs {
+                    if let Some(view) = self.tabs[i].view.as_ref() { view.runtime(true); }
+                }
                 // Ekstensi disiapkan sebelum halaman pertama dimuat.
                 if normal && !std::mem::replace(&mut self.extension.synced, true) {
                     self.sync_exts();
@@ -1968,7 +2034,12 @@ impl App {
             }
         }
         let policy = SleepPolicy::new(&self.set, total);
+        let logs_open = self.tabs[self.active].page == Page::Logs;
         for (i, t) in self.tabs.iter_mut().enumerate() {
+            if self.log_source == Some(t.id) && logs_open {
+                t.seen = Instant::now();
+                continue;
+            }
             let idle = t.seen.elapsed();
             let view = (t.view.is_some(), t.view.as_ref().is_some_and(|v| v.suspended));
             for action in policy.act(t, view, i == self.active, idle) {
@@ -2365,7 +2436,7 @@ impl App {
             Page::History => self.history.len(),
             Page::Bookmarks => self.marks.len(),
             Page::Memory => self.mem.len(),
-            Page::Logs => self.tabs[self.active].logs.len(),
+            Page::Logs => self.log_source.and_then(|id| self.index(id)).map_or(0, |i| self.tabs[i].logs.len()),
             _ => 0,
         }
     }
@@ -2378,7 +2449,10 @@ impl App {
                 (v.title.clone(), v.url.clone(), when(v.time), true)
             }
             Page::Bookmarks => (self.marks[i].title.clone(), self.marks[i].url.clone(), String::new(), true),
-            Page::Logs => (self.tabs[self.active].logs[self.tabs[self.active].logs.len() - 1 - i].clone(), String::new(), String::new(), false),
+            Page::Logs => self.log_source.and_then(|id| self.index(id)).and_then(|ti| {
+                let logs = &self.tabs[ti].logs;
+                logs.get(logs.len().checked_sub(i + 1)?).cloned()
+            }).map_or((String::new(), String::new(), String::new(), false), |line| (line, String::new(), String::new(), false)),
             _ => (tr(&self.mem[i].0).to_string(), String::new(), format!("{:.1} MB", self.mem[i].1 as f64 / 1048576.0), false),
         }
     }
@@ -2473,7 +2547,7 @@ mod tests {
             last_death: None, tabs: vec![], active: 0, next_id: 1, closed: vec![], icons: HashMap::new(),
             fav_bytes: HashMap::new(), groups: vec![], modals: vec![], dpi: 96, fonts: Fonts::new(96), dark: true,
             edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, scroll: 0,
-            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), minimized: false,
+            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), log_source: None, minimized: false,
             page_full: false, user_full: false, windowed: None, wall: None, painting: None, mem: vec![],
             minute: 99, content: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
             tog: [0.0; 6], side_scroll: 0, offer_w: 0, side_seen: 0, place: None, is_default: false, spin: 0.0,
@@ -2512,6 +2586,19 @@ mod tests {
         assert_eq!(logs.len(), 200);
         assert_eq!(logs.first().map(String::as_str), Some("1"));
         assert_eq!(logs.last().map(String::as_str), Some("200"));
+    }
+
+    #[test]
+    fn log_source_keeps_capture_on_selected_tab() {
+        let mut source = None;
+        set_log_source(&mut source, 42);
+        assert_eq!(source, Some(42));
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        if source == Some(7) { push_log(&mut first, "wrong tab".into()); }
+        if source == Some(42) { push_log(&mut second, "source message".into()); }
+        assert!(first.is_empty());
+        assert_eq!(second, vec!["source message"]);
     }
 
     #[test]

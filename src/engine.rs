@@ -277,11 +277,6 @@ impl View {
                 }));
                 receiver.add_DevToolsProtocolEventReceived(&handler, t)?;
             }
-            let _ = web.CallDevToolsProtocolMethod(
-                &HSTRING::from("Runtime.enable"),
-                &HSTRING::from("{}"),
-                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
-            );
             web.add_ContainsFullScreenElementChanged(
                 &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |w, _| {
                     if let Some(w) = w {
@@ -530,6 +525,16 @@ impl View {
     }
     pub fn stop(&self) {
         let _ = unsafe { self.web.Stop() };
+    }
+    pub fn runtime(&self, enabled: bool) {
+        let method = if enabled { "Runtime.enable" } else { "Runtime.disable" };
+        let _ = unsafe {
+            self.web.CallDevToolsProtocolMethod(
+                &HSTRING::from(method),
+                &HSTRING::from("{}"),
+                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+            )
+        };
     }
     pub fn bounds(&self, r: RECT) {
         let _ = unsafe { self.ctl.SetBounds(r) };
