@@ -305,6 +305,7 @@ impl App {
                     Page::Bookmarks => "\u{E734}",
                     Page::Settings => "\u{E713}",
                     Page::Memory => "\u{E950}",
+                    Page::Logs => "\u{E756}",
                     Page::Downloads => "\u{E896}",
                     Page::Extensions => "\u{EA86}",
                     _ => "",

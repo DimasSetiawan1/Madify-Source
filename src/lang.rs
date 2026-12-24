@@ -64,6 +64,27 @@ mod tests {
         }
     }
 
+    /// Label pintasan di daftar `KEYS` (ui_settings.rs) diterjemahkan lewat `tr(name)`
+    /// dengan variabel, bukan literal `tr("...")`; test ini menangkap label yang lupa
+    /// dimasukkan ke kamus.
+    #[test]
+    fn label_pintasan_ada() {
+        let src = include_str!("ui_settings.rs");
+        let start = src.find("const KEYS").expect("array KEYS hilang");
+        let tail = &src[start..];
+        let body = &tail[..tail.find("];").expect("akhir array KEYS hilang")];
+        let mut n = 0;
+        for pair in body.split("(\"").skip(1) {
+            let name = pair.split('"').next().unwrap_or("");
+            if name.is_empty() || name.contains("\\u{") {
+                continue;
+            }
+            assert!(table().contains_key(name), "label pintasan belum diterjemahkan: {name}");
+            n += 1;
+        }
+        assert_eq!(n, 22, "jumlah label pintasan terbaca {n}, harus 22");
+    }
+
     /// Setiap teks yang dilewatkan ke tr/trf di kode harus ada di kamus.
     #[test]
     fn semua_kunci_ada() {

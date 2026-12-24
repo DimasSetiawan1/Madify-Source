@@ -25,10 +25,14 @@ impl App {
         let (glyph, sub) = match page {
             Page::History => ("\u{E81C}", trf("{} kunjungan tersimpan di komputer ini", &[&n])),
             Page::Bookmarks => ("\u{E735}", trf("{} situs tersimpan", &[&n])),
+            Page::Logs => ("\u{E756}", trf("{} pesan pada tab ini", &[&n])),
             _ => ("\u{E950}", trf("Total {} MB  ·  diperbarui otomatis", &[&self.mem_total()])),
         };
         self.hero(&c, hero, tr(page.info().map_or("", |p| p.2)), &sub, glyph);
-        if page == Page::History && n > 0 {
+        if page == Page::Logs && n > 0 {
+            let bw = c.text_width(tr("Hapus semua"), &self.fonts.semi) + s(62);
+            self.pill(&c, rect(hero.right - s(28) - bw, y0 + s(33), bw, s(38)), "\u{E74D}", "Hapus semua", Hit::ClearLogs, false);
+        } else if page == Page::History && n > 0 {
             let bw = c.text_width(tr("Hapus semua"), &self.fonts.semi) + s(62);
             self.pill(&c, rect(hero.right - s(168) - bw, y0 + s(33), bw, s(38)), "\u{E74D}", "Hapus semua", Hit::ClearHistory, false);
         } else if page == Page::Bookmarks {
@@ -37,7 +41,7 @@ impl App {
         }
         let y1 = y0 + s(120);
         if n == 0 {
-            let m = if page == Page::History { tr("Belum ada riwayat") } else { tr("Belum ada bookmark. Klik bintang di kotak alamat untuk menambah.") };
+            let m = if page == Page::History { tr("Belum ada riwayat") } else if page == Page::Logs { tr("Belum ada pesan konsol pada tab ini.") } else { tr("Belum ada bookmark. Klik bintang di kotak alamat untuk menambah.") };
             self.empty(&c, rect(x, y1, w, s(160)), glyph, m);
         }
         let first = ((area.top - y1) / rh).max(0) as usize;

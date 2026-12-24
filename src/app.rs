@@ -64,7 +64,7 @@ pub enum Cmd {
     NewTab, CloseTab, Reopen, NextTab, PrevTab, TabN(usize), FocusUrl, Reload, Back, Forward, Home,
     Star, History, Bookmarks, Downloads, Settings, Memory, Private, ToggleBar, Fullscreen, Print,
     ZoomIn, ZoomOut, ZoomReset, Quit, Burn, Unfull,
-    Pip, SideTabs, Extensions, Reader,
+    Pip, SideTabs, Extensions, Reader, Logs,
 }
 
 pub enum ExtEv {
@@ -118,6 +118,7 @@ pub enum Ev {
     Wallpaper(String),
     PickedImage(PathBuf),
     ClearHistory,
+    ClearLogs,
     ClearData,
     Cmd(Cmd),
     Go(String),
@@ -135,6 +136,7 @@ pub enum Ev {
     Wheel(i32),
     UrlTyped,
     UrlEnter,
+    UrlTab,
     UrlEsc,
     UrlArrow(i32),
     UrlBlur,
@@ -170,6 +172,7 @@ pub enum Ev {
     Import(PathBuf),
     Ext(ExtEv),
     ExtMsg,
+    Log(u64, String),
 }
 
 pub enum Modal {
@@ -196,19 +199,39 @@ pub enum Modal {
     Destroy,
 }
 
+fn push_log(logs: &mut Vec<String>, line: String) {
+    logs.push(line);
+    if logs.len() > 200 { logs.remove(0); }
+}
+
+fn inline_completion(input: &str, candidates: &[Bookmark]) -> String {
+    let input = input.trim();
+    candidates.iter().find_map(|bookmark| {
+        let candidate = if input.contains("://") {
+            bookmark.url.as_str()
+        } else {
+            bookmark.url.trim_start_matches("https://").trim_start_matches("http://")
+        };
+        candidate.get(..input.len())
+            .filter(|prefix| prefix.eq_ignore_ascii_case(input))
+            .and_then(|_| candidate.get(input.len()..))
+            .map(str::to_string)
+    }).unwrap_or_default()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Hit {
     Tab(u64), TabClose(u64), TabAudio(u64), NewTab, Back, Forward, Reload, Home, Star, Menu, Omni,
-    Mark(usize), Wall, Row(usize), RowDel(usize), ClearHistory, AddMark,
+    Mark(usize), Wall, Row(usize), RowDel(usize), ClearHistory, ClearLogs, AddMark,
     Close, Max, Min, Meter, Burn, Shield, Nav(usize), Set(u8, u8), Group(u8),
     Downloads, PickDns, Upgrade, NoNews, Dl(usize, u8), Ext(usize, u8), Intro(u8), Login, Logout,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Page { Web, Home, History, Bookmarks, Settings, Memory, Downloads, Extensions }
+enum Page { Web, Home, History, Bookmarks, Settings, Memory, Downloads, Extensions, Logs }
 
 impl Page {
-    const INTERNAL: [(Page, &'static str, &'static str); 7] = [
+    const INTERNAL: [(Page, &'static str, &'static str); 8] = [
         (Page::Home, "madify://home", "Tab baru"),
         (Page::History, "madify://history", "Riwayat"),
         (Page::Bookmarks, "madify://bookmarks", "Bookmark"),
@@ -216,6 +239,7 @@ impl Page {
         (Page::Memory, "madify://memory", "Pemakaian memori"),
         (Page::Downloads, "madify://downloads", "Unduhan"),
         (Page::Extensions, "madify://extensions", "Ekstensi"),
+        (Page::Logs, "madify://logs", "Log konsol"),
     ];
     fn from_url(u: &str) -> Page {
         let u = u.trim_end_matches('/').to_ascii_lowercase();
@@ -262,6 +286,7 @@ struct Tab {
     pinned: bool,
     /// Grup warna, 0 = tanpa grup, 1..=6 = warna.
     group: u8,
+    logs: Vec<String>,
 }
 
 impl Tab {
@@ -411,6 +436,7 @@ pub struct App {
     shown_url: (u64, String),
     sugg: Vec<Bookmark>,
     sugg_sel: i32,
+    completion: String,
     minimized: bool,
     page_full: bool,
     user_full: bool,
@@ -591,6 +617,7 @@ impl App {
             shown_url: (0, "\0".into()),
             sugg: vec![],
             sugg_sel: -1,
+            completion: String::new(),
             minimized: false,
             page_full: false,
             user_full: false,
@@ -800,7 +827,7 @@ impl App {
             title: if internal { String::new() } else if title.is_empty() { host_of(url).into() } else { title.into() },
             icon: self.icons.get(host_of(url)).cloned(),
             view: None, creating: false, shown: false, err: None, loading: false, back: false, fwd: false,
-            audio: false, muted: false, downloads: 0, seen: Instant::now(), pip: false, burn: None, pinned: false, group: 0,
+            audio: false, muted: false, downloads: 0, seen: Instant::now(), pip: false, burn: None, pinned: false, group: 0, logs: Vec::new(),
         });
         self.tabs.len() - 1
     }
@@ -1188,6 +1215,13 @@ impl App {
             }
             Ev::EnvReady(Err(e)) => self.env_failed(&e),
             Ev::ViewReady(id, r) => self.view_ready(id, r),
+            Ev::Log(id, line) => {
+                if self.tabs.get(self.active).is_some_and(|t| t.id == id) {
+                    let logs = &mut self.tabs[self.active].logs;
+                    push_log(logs, line);
+                }
+            }
+            Ev::ClearLogs => self.tabs[self.active].logs.clear(),
             Ev::EngineDied => {
                 if self.env.take().is_some() {
                     self.extension.pop = None;
@@ -1502,19 +1536,44 @@ impl App {
             Ev::Wheel(d) => self.scroll = (self.scroll - d * self.s(90) / 120).clamp(0, self.scroll_max),
             Ev::UrlTyped => {
                 self.typed = true;
-                self.sugg = suggest(&self.edit_text(), &self.marks, &self.history, 7);
+                let typed = self.edit_text();
+                self.sugg = suggest(&typed, &self.marks, &self.history, 7);
                 self.sugg_sel = -1;
+                self.completion = inline_completion(&typed, &self.sugg);
+                unsafe { let _ = InvalidateRect(Some(self.edit), None, false); }
                 self.show_suggest();
                 paint = false;
             }
             Ev::UrlEnter => {
-                let t = self.edit_text();
-                if !t.trim().is_empty() {
+                if self.sugg_sel >= 0 && (self.sugg_sel as usize) < self.sugg.len() {
+                    let u = self.sugg[self.sugg_sel as usize].url.clone();
+                    self.navigate(&u);
+                } else {
+                    let t = self.edit_text();
+                    if !t.trim().is_empty() {
                     if !self.typed_dns(&t) {
                         let u = store::resolve(&t, self.set.engine);
                         self.navigate(&u);
                     }
+                    }
                 }
+            }
+            Ev::UrlTab => {
+                if !self.completion.is_empty() {
+                    let display = self.sugg.iter().find(|b| {
+                        let typed = self.edit_text();
+                        let candidate = if typed.contains("://") { b.url.as_str() } else { b.url.trim_start_matches("https://").trim_start_matches("http://") };
+                        candidate.to_lowercase().starts_with(&typed.to_lowercase())
+                    }).map(|b| b.url.clone()).unwrap_or_else(|| format!("{}{}", self.edit_text(), self.completion));
+                    self.set_edit(&display);
+                    self.completion.clear();
+                    let end = display.encode_utf16().count();
+                    unsafe {
+                        SendMessageW(self.edit, 0x00B1, Some(WPARAM(end)), Some(LPARAM(end as isize)));
+                        let _ = SetFocus(Some(self.edit));
+                    }
+                }
+                paint = false;
             }
             Ev::UrlEsc => {
                 if self.sugg.is_empty() {
@@ -1831,6 +1890,7 @@ impl App {
             Cmd::Bookmarks => self.open_page(Page::Bookmarks),
             Cmd::Settings => self.open_page(Page::Settings),
             Cmd::Memory => self.open_page(Page::Memory),
+            Cmd::Logs => self.open_page(Page::Logs),
             Cmd::Downloads => self.open_page(Page::Downloads),
             Cmd::Extensions => self.open_page(Page::Extensions),
             Cmd::SideTabs => {
@@ -2089,6 +2149,36 @@ impl App {
         }
     }
 
+    pub fn paint_completion_for_edit(&self, dc: HDC) {
+        if self.completion.is_empty() { return; }
+        let typed = self.edit_text();
+        let mut start = 0u32;
+        let mut end = 0u32;
+        unsafe {
+            SendMessageW(
+                self.edit,
+                0x00B0,
+                Some(WPARAM(&mut start as *mut u32 as usize)),
+                Some(LPARAM(&mut end as *mut u32 as isize)),
+            );
+        }
+        if start != end || end as usize != typed.encode_utf16().count() { return; }
+        let old = unsafe { SelectObject(dc, self.fonts.bold.0.into()) };
+        unsafe {
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, COLORREF(0x00ff_0000));
+            let prefix: Vec<u16> = typed.encode_utf16().collect();
+            let mut size = SIZE::default();
+            let _ = GetTextExtentPoint32W(dc, &prefix, &mut size);
+            let margins = SendMessageW(self.edit, 0x00D4 /* EM_GETMARGINS */, Some(WPARAM(0)), Some(LPARAM(0))).0 as u32;
+            let left_margin = (margins & 0xFFFF) as i32;
+            let mut r = RECT { left: left_margin + size.cx, top: 0, right: i32::MAX / 2, bottom: i32::MAX / 2 };
+            let mut suffix: Vec<u16> = self.completion.encode_utf16().collect();
+            let _ = DrawTextW(dc, &mut suffix, &mut r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+            let _ = SelectObject(dc, old);
+        }
+    }
+
     fn set_edit(&self, s: &str) {
         SETTING_TEXT.set(true);
         let _ = unsafe { SetWindowTextW(self.edit, &HSTRING::from(s)) };
@@ -2115,8 +2205,11 @@ impl App {
     fn hide_suggest(&mut self) {
         self.sugg.clear();
         self.sugg_sel = -1;
+        self.completion.clear();
         let _ = unsafe { ShowWindow(self.popup, SW_HIDE) };
     }
+
+    pub fn has_suggestions(&self) -> bool { !self.sugg.is_empty() }
 
     // ---- tetikus ----
 
@@ -2193,6 +2286,7 @@ impl App {
             Hit::Menu => self.modals.push(Modal::MainMenu),
             Hit::Wall => self.modals.push(Modal::WallMenu),
             Hit::ClearHistory => self.modals.push(Modal::ConfirmClearHistory),
+            Hit::ClearLogs => post(Ev::ClearLogs),
             Hit::AddMark => self.open_add_mark(),
             Hit::Group(g) => self.handle(Ev::Collapse(g)),
             Hit::Close => self.command(Cmd::Quit),
@@ -2271,6 +2365,7 @@ impl App {
             Page::History => self.history.len(),
             Page::Bookmarks => self.marks.len(),
             Page::Memory => self.mem.len(),
+            Page::Logs => self.tabs[self.active].logs.len(),
             _ => 0,
         }
     }
@@ -2283,6 +2378,7 @@ impl App {
                 (v.title.clone(), v.url.clone(), when(v.time), true)
             }
             Page::Bookmarks => (self.marks[i].title.clone(), self.marks[i].url.clone(), String::new(), true),
+            Page::Logs => (self.tabs[self.active].logs[self.tabs[self.active].logs.len() - 1 - i].clone(), String::new(), String::new(), false),
             _ => (tr(&self.mem[i].0).to_string(), String::new(), format!("{:.1} MB", self.mem[i].1 as f64 / 1048576.0), false),
         }
     }
@@ -2377,7 +2473,7 @@ mod tests {
             last_death: None, tabs: vec![], active: 0, next_id: 1, closed: vec![], icons: HashMap::new(),
             fav_bytes: HashMap::new(), groups: vec![], modals: vec![], dpi: 96, fonts: Fonts::new(96), dark: true,
             edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, scroll: 0,
-            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, minimized: false,
+            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), minimized: false,
             page_full: false, user_full: false, windowed: None, wall: None, painting: None, mem: vec![],
             minute: 99, content: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
             tog: [0.0; 6], side_scroll: 0, offer_w: 0, side_seen: 0, place: None, is_default: false, spin: 0.0,
@@ -2391,7 +2487,7 @@ mod tests {
         Tab {
             id, page: Page::Web, url: url.into(), title: url.into(), icon: None, view: None, creating: false,
             shown: false, err: None, loading: false, back: false, fwd: false, audio: false, muted: false,
-            downloads: 0, seen: Instant::now(), pip: false, burn: None, pinned: false, group: 0,
+            downloads: 0, seen: Instant::now(), pip: false, burn: None, pinned: false, group: 0, logs: Vec::new(),
         }
     }
 
@@ -2407,6 +2503,23 @@ mod tests {
         assert_eq!(map_key(VK_T.0, false, false, false), None);
         // AltGr (Ctrl+Alt) dipakai untuk mengetik, bukan pintasan.
         assert_eq!(map_key(VK_D.0, true, false, true), None);
+    }
+
+    #[test]
+    fn log_buffer_keeps_latest_200() {
+        let mut logs = Vec::new();
+        for i in 0..201 { push_log(&mut logs, i.to_string()); }
+        assert_eq!(logs.len(), 200);
+        assert_eq!(logs.first().map(String::as_str), Some("1"));
+        assert_eq!(logs.last().map(String::as_str), Some("200"));
+    }
+
+    #[test]
+    fn inline_completion_uses_visited_url_host() {
+        let candidates = vec![Bookmark { url: "https://speedtest.net/result".into(), title: "Speedtest".into() }];
+        assert_eq!(inline_completion("speedtest", &candidates), ".net/result");
+        assert_eq!(inline_completion("speed", &candidates), "test.net/result");
+        assert_eq!(inline_completion("other", &candidates), "");
     }
 
     #[test]

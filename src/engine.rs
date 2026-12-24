@@ -28,6 +28,24 @@ pub const POP_ID: u64 = u64::MAX;
 pub type Env = ICoreWebView2Environment;
 type Res<T> = windows::core::Result<T>;
 
+fn devtools_log_line(json: &str, exception: bool) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    let line = if exception {
+        let details = value.get("exceptionDetails")?;
+        let text = details.get("exception").and_then(|v| v.get("description")).and_then(serde_json::Value::as_str)
+            .or_else(|| details.get("text").and_then(serde_json::Value::as_str))?;
+        let url = details.get("url").and_then(serde_json::Value::as_str).unwrap_or("");
+        let number = details.get("lineNumber").and_then(serde_json::Value::as_i64).map(|n| n + 1);
+        format!("Error: {}{}{}", text, if url.is_empty() { "".into() } else { format!(" — {}", url) }, number.map_or(String::new(), |n| format!(":{}", n)))
+    } else {
+        let call = value.get("args")?.as_array()?;
+        let kind = value.get("type").and_then(serde_json::Value::as_str).unwrap_or("log");
+        let values: Vec<&str> = call.iter().filter_map(|v| v.get("value").and_then(serde_json::Value::as_str).or_else(|| v.get("description").and_then(serde_json::Value::as_str))).collect();
+        format!("{}: {}", kind, values.join(" "))
+    };
+    Some(line.chars().take(1000).collect())
+}
+
 fn read(f: impl FnOnce(*mut PWSTR) -> Res<()>) -> String {
     let mut p = PWSTR::null();
     if f(&mut p).is_ok() {
@@ -240,6 +258,30 @@ impl View {
                 })),
                 t,
             )?;
+            for (name, exception) in [
+                ("Runtime.consoleAPICalled", false),
+                ("Runtime.exceptionThrown", true),
+            ] {
+                let receiver = web.GetDevToolsProtocolEventReceiver(&HSTRING::from(name))?;
+                let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                    if let Some(args) = args {
+                        let mut json = PWSTR::null();
+                        if args.ParameterObjectAsJson(&mut json).is_ok() {
+                            let payload = take_pwstr(json);
+                            if let Some(line) = devtools_log_line(&payload, exception) {
+                                post(Ev::Log(id, line));
+                            }
+                        }
+                    }
+                    Ok(())
+                }));
+                receiver.add_DevToolsProtocolEventReceived(&handler, t)?;
+            }
+            let _ = web.CallDevToolsProtocolMethod(
+                &HSTRING::from("Runtime.enable"),
+                &HSTRING::from("{}"),
+                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+            );
             web.add_ContainsFullScreenElementChanged(
                 &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |w, _| {
                     if let Some(w) = w {
@@ -415,29 +457,23 @@ impl View {
         Ok(())
     }
 
-    /// Madify memperkenalkan diri sebagai Madify, bukan Edge: tanda Edg/ dibuang dari user agent
-    /// dan daftar merek (Sec-CH-UA, navigator.userAgentData) diganti.
+    /// Samakan identitas request dan client hints dengan Chrome di Windows.
     fn identity(&self) -> Res<()> {
         unsafe {
             let set: ICoreWebView2Settings2 = self.web.Settings()?.cast()?;
             set.SetIsBuiltInErrorPageEnabled(false)?; // diganti halaman galat Madify
-            let ua = read(|p| set.UserAgent(p));
-            let ua: Vec<&str> = ua.split(' ').filter(|w| !w.starts_with("Edg")).collect();
-            let ua = ua.join(" ");
-            set.SetUserAgent(&HSTRING::from(&ua))?;
-            let full = version();
-            let full = full.split(' ').next().unwrap_or("").to_string();
-            let major = full.split('.').next().unwrap_or("");
+            let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+            set.SetUserAgent(&HSTRING::from(ua))?;
             let list = |engine: &str, own: &str, other: &str| {
                 serde_json::json!([
                     { "brand": "Chromium", "version": engine },
-                    { "brand": "Madify", "version": own },
+                    { "brand": "Google Chrome", "version": own },
                     { "brand": "Not_A Brand", "version": other },
                 ])
             };
-            let me = env!("CARGO_PKG_VERSION");
-            // Bingkai lintas situs berjalan di proses lain yang tidak terjangkau penggantian di bawah.
-            let fix = BRANDS_JS.replace("$FULL", me).replace("$MAJOR", me.split('.').next().unwrap_or("1"));
+            const CHROME_FULL: &str = "159.0.0.0";
+            const CHROME_MAJOR: &str = "159";
+            let fix = BRANDS_JS.replace("$FULL", CHROME_FULL).replace("$MAJOR", CHROME_MAJOR);
             let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
             self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(fix), &done)?;
             // Chrome Web Store: buang rayuan "pindah ke Chrome" supaya alur Madify yang tampil.
@@ -451,8 +487,8 @@ impl View {
             let meta = serde_json::json!({
                 "userAgent": ua,
                 "userAgentMetadata": {
-                    "brands": list(major, me.split('.').next().unwrap_or("1"), "99"),
-                    "fullVersionList": list(&full, me, "99.0.0.0"),
+                    "brands": list(CHROME_MAJOR, CHROME_MAJOR, "99"),
+                    "fullVersionList": list(CHROME_FULL, CHROME_FULL, "99.0.0.0"),
                     "platform": "Windows",
                     "platformVersion": platform_version(),
                     "architecture": if cfg!(target_arch = "aarch64") { "arm" } else { "x86" },
@@ -725,7 +761,7 @@ if(yt){
 const BRANDS_JS: &str = r#"(()=>{const d=navigator.userAgentData,P=self.NavigatorUAData&&NavigatorUAData.prototype;
 if(!d||!P||!d.brands.some(b=>/Edge/.test(b.brand)))return;
 const g=Object.getOwnPropertyDescriptor(P,'brands'),h=P.getHighEntropyValues,j=P.toJSON,
-f=(l,v)=>l.filter(b=>!/Edge/.test(b.brand)).concat({brand:'Madify',version:v}),
+f=(l,v)=>l.filter(b=>!/Edge/.test(b.brand)).concat({brand:'Google Chrome',version:v}),
 w=o=>{if(o.brands)o.brands=f(o.brands,'$MAJOR');if(o.fullVersionList)o.fullVersionList=f(o.fullVersionList,'$FULL');return o};
 Object.defineProperty(P,'brands',{...g,get(){return f(g.get.call(this),'$MAJOR')}});
 P.getHighEntropyValues=function(x){return h.call(this,x).then(w)};P.toJSON=function(){return w(j.call(this))}})()"#;
@@ -909,5 +945,13 @@ mod tests {
             "tersedia di chrome", "dapatkan chrome"] {
             assert!(STOREFIX.contains(bad), "STOREFIX tidak memuat {bad:?}");
         }
+
+    }
+
+    #[test]
+    fn devtools_logs_parse_console_and_exception() {
+        assert_eq!(devtools_log_line(r#"{"type":"warn","args":[{"value":"careful"},{"description":"object"}]}"#, false).as_deref(), Some("warn: careful object"));
+        assert_eq!(devtools_log_line(r#"{"exceptionDetails":{"text":"Uncaught","url":"https://example.test/a.js","lineNumber":4}}"#, true).as_deref(), Some("Error: Uncaught — https://example.test/a.js:5"));
+        assert!(devtools_log_line("not json", false).is_none());
     }
 }

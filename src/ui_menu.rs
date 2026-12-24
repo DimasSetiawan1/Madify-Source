@@ -14,12 +14,18 @@ impl App {
             let y = i as i32 * h;
             if i as i32 == self.sugg_sel {
                 c.round(&rect(self.s(4), y + self.s(2), r.right - self.s(8), h - self.s(4)), self.s(8), op(k.hover));
+                c.round(&rect(0, y + self.s(4), self.s(4), h - self.s(8)), self.s(2), k.text);
             }
             self.badge(&c, &b.url, &b.title, self.s(12), y + self.s(12), self.s(16), self.icons.get(host_of(&b.url)));
             let x = self.s(38);
             let w = r.right - x - self.s(10);
-            c.text(&b.title, &rect(x, y + self.s(3), w, self.s(18)), &self.fonts.ui, k.text, LEFT);
-            c.text(&b.url, &rect(x, y + self.s(20), w, self.s(16)), &self.fonts.small, k.dim, LEFT);
+            let title = if b.title.is_empty() { &b.url } else { &b.title };
+            let host = host_of(&b.url);
+            let title_w = c.text_width(title, &self.fonts.ui).min(w);
+            c.text(title, &rect(x, y, x + title_w, h), &self.fonts.ui, k.text, LEFT);
+            let dash_x = x + title_w + self.s(12);
+            c.text("-", &rect(dash_x, y, dash_x + self.s(8), h), &self.fonts.ui, k.dim, LEFT);
+            c.text(host, &rect(dash_x + self.s(12), y, x + w, h), &self.fonts.ui, k.text, LEFT);
         }
         buf.copy_to(dc, 0, 0);
     }
@@ -59,6 +65,7 @@ impl App {
                         cmd("\u{E749}", "Cetak", "Ctrl+P", Cmd::Print),
                         sep(),
                         cmd("\u{E950}", "Pemakaian memori", "", Cmd::Memory),
+                        cmd("\u{E756}", "Log konsol", "", Cmd::Logs),
                         item("\u{E771}", "Tema", "", Some(Ev::Section(0))),
                         cmd("\u{E713}", "Pengaturan", "", Cmd::Settings),
                         cmd("\u{E7E8}", "Keluar", "", Cmd::Quit),
