@@ -1160,6 +1160,7 @@ impl App {
             // Tab Log hilang bila tab ini sendiri berpindah halaman: hentikan rekamannya.
             if !self.log_tab_open() {
                 self.stop_log_capture();
+                self.log_source = None;
             }
             self.entered_page();
         } else {
@@ -1182,6 +1183,7 @@ impl App {
             }
             if !self.log_tab_open() {
                 self.stop_log_capture();
+                self.log_source = None;
             }
         }
         self.focus_content();
@@ -2897,6 +2899,22 @@ mod tests {
         assert!(a.log_tab_open());
         // Tutup tab Log (indeks 1): tab Log hilang dan log_source dikosongkan.
         a.close(1, true);
+        assert!(!a.log_tab_open());
+        assert_eq!(a.log_source, None);
+        assert!(!a.log_capturing);
+    }
+
+    #[test]
+    fn rekaman_log_berhenti_saat_tab_log_berpindah_halaman() {
+        let mut a = app();
+        a.tabs.push(tab(1, "https://a.test/"));
+        a.tabs.push(tab(2, "madify://logs"));
+        a.tabs[1].page = Page::Logs;
+        a.active = 1;
+        a.set_log_source(1);
+        assert!(a.log_tab_open());
+        // Tab Log sendiri pindah ke halaman lain: perekaman berhenti, sumber dikosongkan.
+        a.navigate("madify://home");
         assert!(!a.log_tab_open());
         assert_eq!(a.log_source, None);
         assert!(!a.log_capturing);
