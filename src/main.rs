@@ -29,7 +29,6 @@ use windows::Win32::UI::Controls::Dialogs::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: PCWSTR = w!("MadifyJendela");
@@ -37,28 +36,6 @@ const POPUP: PCWSTR = w!("MadifySaran");
 const MENU: PCWSTR = w!("MadifyMenu");
 pub const EXTWIN: PCWSTR = w!("MadifyEkstensi");
 const COPY_ID: usize = 0x4d414459;
-
-unsafe extern "system" fn edit_subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
-    if msg == WM_PAINT {
-        let result = DefSubclassProc(hwnd, msg, wp, lp);
-        APP.with(|slot| {
-            if let Ok(app) = slot.try_borrow() {
-                if let Some(app) = app.as_ref() {
-                    if GetFocus() == hwnd {
-                        let dc = GetDC(Some(hwnd));
-                        if !dc.is_invalid() {
-                            app.paint_completion_for_edit(dc);
-                            let _ = ReleaseDC(Some(hwnd), dc);
-                        }
-                    }
-                }
-            }
-        });
-        return result;
-    }
-    let result = DefSubclassProc(hwnd, msg, wp, lp);
-    result
-}
 
 fn main() {
     let mut private = false;
@@ -173,7 +150,6 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
         WINDOW_EX_STYLE(0), w!("EDIT"), None, WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
         0, 0, 10, 10, Some(hwnd), Some(HMENU(1 as _)), Some(inst), None,
     )?;
-    let _ = SetWindowSubclass(edit, Some(edit_subclass), 1, 0);
     let popup = CreateWindowExW(
         WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, POPUP, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
     )?;
@@ -326,8 +302,13 @@ unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {    if m.hwnd 
             VK_ESCAPE => Ev::UrlEsc,
             VK_DOWN => Ev::UrlArrow(1),
             VK_UP => Ev::UrlArrow(-1),
+            // Panah kanan menerima saran hanya bila saran memang sedang tampil.
+            VK_RIGHT => Ev::UrlAccept,
             _ => return false,
         };
+        if VIRTUAL_KEY(vk) == VK_RIGHT && crate::app::APP.with(|a| a.borrow().as_ref().map_or(true, |a| !a.has_completion())) {
+            return false;
+        }
         if VIRTUAL_KEY(vk) == VK_TAB && crate::app::APP.with(|a| a.borrow().as_ref().map_or(true, |a| !a.has_suggestions())) {
             return false;
         }

@@ -137,6 +137,8 @@ pub enum Ev {
     UrlTyped,
     UrlEnter,
     UrlTab,
+    /// Terima saran dengan panah kanan (kursor pindah ke ujung).
+    UrlAccept,
     UrlEsc,
     UrlArrow(i32),
     UrlBlur,
@@ -216,6 +218,52 @@ fn store_source_log(source: Option<u64>, tab_id: u64, logs: &mut Vec<String>, li
 
 fn inline_completion(input: &str, marks: &[Bookmark], history: &[Visit]) -> (String, String) {
     store::host_completion(input, marks, history)
+}
+
+/// Teks yang boleh tampil di kotak alamat: `typed` + `suffix`, atau None bila
+/// saran sedang ditolak, kosong, atau `typed` memuat spasi di ujung.
+fn completion_visible(typed: &str, suffix: &str, off: bool) -> Option<String> {
+    if off || typed.is_empty() || suffix.is_empty() || typed != typed.trim() {
+        return None;
+    }
+    Some(format!("{typed}{suffix}"))
+}
+
+/// Apakah perubahan teks berarti pengguna mengetik (jumlah huruf bertambah)?
+fn key_counts_as_typing(prev: &str, next: &str) -> bool {
+    next.chars().count() > prev.chars().count()
+}
+
+/// Apakah saran harus ditolak setelah perubahan teks ini?
+/// `typed` adalah teks yang diketik (awalan sebelum akhiran terseleksi),
+/// `all` adalah isi kotak alamat apa adanya. Mengetik huruf baru (teks diketik
+/// bertambah) menghapus penolakan; Backspace/Delete menyusutkan `all` dan
+/// menolak saran sampai ada huruf baru.
+fn decide_completion_off(last_typed: &str, typed: &str, all: &str, prev_all: &str, off: bool) -> bool {
+    if key_counts_as_typing(last_typed, typed) {
+        return false;
+    }
+    if all.chars().count() < prev_all.chars().count() {
+        return true;
+    }
+    off
+}
+
+/// Keputusan menampilkan saran: (teks terlihat, akhiran terseleksi).
+fn completion_decision(typed: &str, marks: &[Bookmark], history: &[Visit], off: bool) -> Option<(String, String)> {
+    if off {
+        return None;
+    }
+    let (_, suffix) = inline_completion(typed, marks, history);
+    if suffix.is_empty() {
+        return None;
+    }
+    let full = completion_visible(typed, &suffix, off)?;
+    let typed_len = typed.chars().count();
+    if full.chars().count() <= typed_len {
+        return None;
+    }
+    Some((full.clone(), full.chars().skip(typed_len).collect()))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -437,6 +485,12 @@ pub struct App {
     sugg_sel: i32,
     completion: String,
     completion_target: String,
+    /// Saran sedang ditolak (Backspace/Delete) sampai pengguna mengetik huruf baru.
+    completion_off: bool,
+    /// Teks kotak alamat yang terakhir terlihat, untuk tahu apakah pengguna mengetik.
+    last_typed: String,
+    /// Isi kotak alamat apa adanya terakhir, termasuk akhiran terseleksi.
+    last_all: String,
     log_source: Option<u64>,
     minimized: bool,
     page_full: bool,
@@ -620,6 +674,9 @@ impl App {
             sugg_sel: -1,
             completion: String::new(),
             completion_target: String::new(),
+            completion_off: false,
+            last_typed: String::new(),
+            last_all: String::new(),
             log_source: None,
             minimized: false,
             page_full: false,
@@ -1596,13 +1653,32 @@ impl App {
             Ev::Wheel(d) => self.scroll = (self.scroll - d * self.s(90) / 120).clamp(0, self.scroll_max),
             Ev::UrlTyped => {
                 self.typed = true;
-                let typed = self.edit_text();
+                let all = self.edit_text();
+                let sel = self.edit_selection();
+                // Teks yang diketik pengguna: awalan sebelum akhiran yang terseleksi.
+                let typed = match sel {
+                    Some((start, end)) if start < end && end as usize <= all.encode_utf16().count() => {
+                        let units: Vec<u16> = all.encode_utf16().collect();
+                        String::from_utf16_lossy(&units[..start as usize])
+                    }
+                    _ => all.clone(),
+                };
+                self.completion_off = decide_completion_off(&self.last_typed, &typed, &all, &self.last_all, self.completion_off);
+                self.last_typed = typed.clone();
+                self.last_all = all;
                 self.sugg = suggest(&typed, &self.marks, &self.history, 7);
                 self.sugg_sel = -1;
-                let (target, suffix) = inline_completion(&typed, &self.marks, &self.history);
-                self.completion_target = target;
-                self.completion = suffix;
-                self.show_completion_in_edit(&typed);
+                match completion_decision(&typed, &self.marks, &self.history, self.completion_off) {
+                    Some((full, suffix)) => {
+                        self.completion_target = full;
+                        self.completion = suffix;
+                        self.show_completion_in_edit(&typed);
+                    }
+                    None => {
+                        self.completion_target.clear();
+                        self.completion.clear();
+                    }
+                }
                 self.show_suggest();
                 paint = false;
             }
@@ -1611,25 +1687,22 @@ impl App {
                     let u = self.sugg[self.sugg_sel as usize].url.clone();
                     self.navigate(&u);
                 } else {
-                    let typed = self.edit_text();
+                    // Buka persis apa yang terlihat di kotak alamat, termasuk akhiran saran.
+                    let typed = self.visible_edit_text();
                     if !typed.trim().is_empty() {
                         if !self.typed_dns(&typed) {
-                            let u = if !self.completion_target.is_empty() { self.completion_target.clone() } else { store::resolve(&typed, self.set.engine) };
+                            let u = store::resolve(&typed, self.set.engine);
                             self.navigate(&u);
                         }
                     }
                 }
             }
             Ev::UrlTab => {
-                if !self.completion_target.is_empty() {
-                    let target = self.completion_target.clone();
-                    self.set_edit(&target);
-                    let end = target.encode_utf16().count();
-                    self.select_edit_range(end, end);
-                    self.completion.clear();
-                    self.completion_target.clear();
-                    unsafe { let _ = SetFocus(Some(self.edit)); }
-                }
+                self.accept_completion();
+                paint = false;
+            }
+            Ev::UrlAccept => {
+                self.accept_completion();
                 paint = false;
             }
             Ev::UrlEsc => {
@@ -2215,10 +2288,6 @@ impl App {
         }
     }
 
-    pub fn paint_completion_for_edit(&self, _dc: HDC) {
-        // Saran kini teks terseleksi nyata di EDIT; tidak ada teks bayangan yang digambar manual.
-    }
-
     fn set_edit(&self, s: &str) {
         SETTING_TEXT.set(true);
         let _ = unsafe { SetWindowTextW(self.edit, &HSTRING::from(s)) };
@@ -2231,14 +2300,58 @@ impl App {
         }
     }
 
+    /// Rentang terseleksi di EDIT dalam satuan UTF-16 (awal, akhir).
+    fn edit_selection(&self) -> Option<(u32, u32)> {
+        let mut start = 0u32;
+        let mut end = 0u32;
+        unsafe {
+            SendMessageW(
+                self.edit,
+                0x00B0 /* EM_GETSEL */,
+                Some(WPARAM(&mut start as *mut u32 as usize)),
+                Some(LPARAM(&mut end as *mut u32 as isize)),
+            );
+        }
+        Some((start, end))
+    }
+
+    /// Teks yang tampak oleh pengguna: teks kotak alamat tanpa akhiran saran yang terseleksi.
+    fn visible_edit_text(&self) -> String {
+        let all = self.edit_text();
+        match self.edit_selection() {
+            Some((start, end)) if start < end && end as usize <= all.encode_utf16().count() => {
+                let units: Vec<u16> = all.encode_utf16().collect();
+                String::from_utf16_lossy(&units[..start as usize])
+            }
+            _ => all,
+        }
+    }
+
+    /// Terima saran: jadikan teks kotak alamat, kursor pindah ke ujung.
+    fn accept_completion(&mut self) {
+        if self.completion_target.is_empty() {
+            return;
+        }
+        let target = self.completion_target.clone();
+        self.set_edit(&target);
+        let end = target.encode_utf16().count();
+        self.select_edit_range(end, end);
+        self.last_typed = target.clone();
+        self.last_all = target;
+        self.completion.clear();
+        self.completion_target.clear();
+        self.completion_off = true;
+        unsafe { let _ = SetFocus(Some(self.edit)); }
+    }
+
     /// Tampilkan saran sebagai teks terseleksi di dalam EDIT, bukan teks gambar manual.
     fn show_completion_in_edit(&mut self, typed: &str) {
         if self.completion.is_empty() || self.completion_target.is_empty() {
             return;
         }
         let start = typed.encode_utf16().count();
-        if !self.completion_target.eq_ignore_ascii_case(typed)
-            || self.completion_target.get(..typed.len()).is_none_or(|p| !p.eq_ignore_ascii_case(typed))
+        // completion_target kini berisi teks terlihat, jadi cukup cocokkan awalan.
+        if self.completion_target.get(..typed.len()).is_none_or(|p| !p.eq_ignore_ascii_case(typed))
             || start >= self.completion_target.encode_utf16().count()
         {
             return;
@@ -2274,10 +2387,16 @@ impl App {
         self.sugg_sel = -1;
         self.completion.clear();
         self.completion_target.clear();
+        self.completion_off = false;
+        self.last_typed.clear();
+        self.last_all.clear();
         let _ = unsafe { ShowWindow(self.popup, SW_HIDE) };
     }
 
     pub fn has_suggestions(&self) -> bool { !self.sugg.is_empty() }
+
+    /// Ada saran lengkap yang sedang tampil di kotak alamat?
+    pub fn has_completion(&self) -> bool { !self.completion_target.is_empty() }
 
     // ---- tetikus ----
 
@@ -2544,7 +2663,7 @@ mod tests {
             last_death: None, tabs: vec![], active: 0, next_id: 1, closed: vec![], icons: HashMap::new(),
             fav_bytes: HashMap::new(), groups: vec![], modals: vec![], dpi: 96, fonts: Fonts::new(96), dark: true,
             edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, scroll: 0,
-            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), completion_target: String::new(), log_source: None, minimized: false,
+            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), completion_target: String::new(), completion_off: false, last_typed: String::new(), last_all: String::new(), log_source: None, minimized: false,
             page_full: false, user_full: false, windowed: None, wall: None, painting: None, mem: vec![],
             minute: 99, content: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
             tog: [0.0; 6], side_scroll: 0, offer_w: 0, side_seen: 0, place: None, is_default: false, spin: 0.0,
@@ -2605,6 +2724,59 @@ mod tests {
         assert_eq!(inline_completion("speedtest", &marks, &history), ("https://speedtest.net/result".into(), ".net".into()));
         assert_eq!(inline_completion("SPEED", &marks, &history), ("https://speedtest.net/result".into(), "test.net".into()));
         assert_eq!(inline_completion("other", &marks, &history), (String::new(), String::new()));
+    }
+
+    #[test]
+    fn saran_host_tampil_dan_ditolak_dengan_backspace() {
+        let marks: Vec<Bookmark> = vec![];
+        let history = vec![Visit { url: "http://www.speedtest.net/".into(), title: "Speedtest".into(), time: 1 }];
+        // Mengetik "speedtest": saran tampil dan akhiran ".net" terseleksi.
+        let (full, suffix) = completion_decision("speedtest", &marks, &history, false).unwrap();
+        assert_eq!(full, "speedtest.net");
+        assert_eq!(suffix, ".net");
+        // Hanya nama host, bukan path.
+        let (full, _) = completion_decision("speedte", &marks, &history, false).unwrap();
+        assert_eq!(full, "speedtest.net");
+        // Spasi di ujung tidak boleh menghasilkan saran aneh.
+        assert!(completion_decision("speedtest ", &marks, &history, false).is_none());
+        // Tidak cocok -> tidak ada saran.
+        assert!(completion_decision("other", &marks, &history, false).is_none());
+        // Penolakan mematikan saran.
+        assert!(completion_decision("speedtest", &marks, &history, true).is_none());
+        // Mengetik huruf baru mematikan penolakan; menghapus mempertahankannya.
+        assert!(key_counts_as_typing("speed", "speede"));
+        assert!(!key_counts_as_typing("speedt", "speed"));
+        assert!(!decide_completion_off("speedte", "speedtest", "speedtest.net", "speedte", false));
+        assert!(decide_completion_off("speedtest", "speedtes", "speedtes", "speedtest.net", true));
+        assert!(!decide_completion_off("speedtes", "speedtest", "speedtest", "speedtes", true));
+        // Siklus ketik -> saran -> Backspace -> hapus semua -> ketik lagi, berulang.
+        let mut off = false;
+        let mut last = String::new();
+        let mut all = String::new();
+        for _ in 0..2 {
+            for typed in ["s", "sp", "spe", "spee", "speed", "speedt", "speedte", "speedtest"] {
+                off = decide_completion_off(&last, typed, typed, &all, off);
+                last = typed.to_string();
+                all = typed.to_string();
+                assert!(!off, "mengetik {typed} harus menghapus penolakan");
+                assert_eq!(
+                    completion_decision(typed, &marks, &history, off).map(|(f, _)| f),
+                    Some("speedtest.net".into())
+                );
+            }
+            // Saran tampil: isi kotak alamat menjadi "speedtest.net" dengan akhiran terseleksi.
+            all = "speedtest.net".into();
+            // Backspace menghapus akhiran: teks menyusut, saran tidak muncul lagi saat itu.
+            off = decide_completion_off(&last, "speedtest", "speedtest", &all, off);
+            assert!(off, "Backspace harus menolak saran");
+            all = "speedtest".into();
+            assert!(completion_decision("speedtest", &marks, &history, off).is_none());
+            // Kosongkan kotak alamat lalu ketik ulang: saran harus muncul lagi.
+            off = decide_completion_off(&last, "", "", &all, off);
+            last.clear();
+            all.clear();
+            assert!(off, "menghapus semua tetap menolak saran");
+        }
     }
 
     #[test]
