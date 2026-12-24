@@ -280,8 +280,6 @@ impl App {
             if right > left {
                 c.round2(&rect(left, r.bottom - s(3), right - left, s(3)), s(2), ga, gb);
             }
-        } else if on {
-            c.round2(&rect(r.left + s(10), r.bottom - s(3), (r.right - r.left - s(20)).max(1), s(3)), s(2), ga, gb);
         }
         if t.group != 0 {
             if let Some(col) = self.groups.get(t.group as usize - 1).map(|g| g.color) {
