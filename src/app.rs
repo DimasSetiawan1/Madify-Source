@@ -214,19 +214,8 @@ fn store_source_log(source: Option<u64>, tab_id: u64, logs: &mut Vec<String>, li
     true
 }
 
-fn inline_completion(input: &str, candidates: &[Bookmark]) -> String {
-    let input = input.trim();
-    candidates.iter().find_map(|bookmark| {
-        let candidate = if input.contains("://") {
-            bookmark.url.as_str()
-        } else {
-            bookmark.url.trim_start_matches("https://").trim_start_matches("http://")
-        };
-        candidate.get(..input.len())
-            .filter(|prefix| prefix.eq_ignore_ascii_case(input))
-            .and_then(|_| candidate.get(input.len()..))
-            .map(str::to_string)
-    }).unwrap_or_default()
+fn inline_completion(input: &str, marks: &[Bookmark], history: &[Visit]) -> (String, String) {
+    store::host_completion(input, marks, history)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -447,6 +436,7 @@ pub struct App {
     sugg: Vec<Bookmark>,
     sugg_sel: i32,
     completion: String,
+    completion_target: String,
     log_source: Option<u64>,
     minimized: bool,
     page_full: bool,
@@ -629,6 +619,7 @@ impl App {
             sugg: vec![],
             sugg_sel: -1,
             completion: String::new(),
+            completion_target: String::new(),
             log_source: None,
             minimized: false,
             page_full: false,
@@ -1608,8 +1599,10 @@ impl App {
                 let typed = self.edit_text();
                 self.sugg = suggest(&typed, &self.marks, &self.history, 7);
                 self.sugg_sel = -1;
-                self.completion = inline_completion(&typed, &self.sugg);
-                unsafe { let _ = InvalidateRect(Some(self.edit), None, false); }
+                let (target, suffix) = inline_completion(&typed, &self.marks, &self.history);
+                self.completion_target = target;
+                self.completion = suffix;
+                self.show_completion_in_edit(&typed);
                 self.show_suggest();
                 paint = false;
             }
@@ -1618,29 +1611,24 @@ impl App {
                     let u = self.sugg[self.sugg_sel as usize].url.clone();
                     self.navigate(&u);
                 } else {
-                    let t = self.edit_text();
-                    if !t.trim().is_empty() {
-                    if !self.typed_dns(&t) {
-                        let u = store::resolve(&t, self.set.engine);
-                        self.navigate(&u);
-                    }
+                    let typed = self.edit_text();
+                    if !typed.trim().is_empty() {
+                        if !self.typed_dns(&typed) {
+                            let u = if !self.completion_target.is_empty() { self.completion_target.clone() } else { store::resolve(&typed, self.set.engine) };
+                            self.navigate(&u);
+                        }
                     }
                 }
             }
             Ev::UrlTab => {
-                if !self.completion.is_empty() {
-                    let display = self.sugg.iter().find(|b| {
-                        let typed = self.edit_text();
-                        let candidate = if typed.contains("://") { b.url.as_str() } else { b.url.trim_start_matches("https://").trim_start_matches("http://") };
-                        candidate.to_lowercase().starts_with(&typed.to_lowercase())
-                    }).map(|b| b.url.clone()).unwrap_or_else(|| format!("{}{}", self.edit_text(), self.completion));
-                    self.set_edit(&display);
+                if !self.completion_target.is_empty() {
+                    let target = self.completion_target.clone();
+                    self.set_edit(&target);
+                    let end = target.encode_utf16().count();
+                    self.select_edit_range(end, end);
                     self.completion.clear();
-                    let end = display.encode_utf16().count();
-                    unsafe {
-                        SendMessageW(self.edit, 0x00B1, Some(WPARAM(end)), Some(LPARAM(end as isize)));
-                        let _ = SetFocus(Some(self.edit));
-                    }
+                    self.completion_target.clear();
+                    unsafe { let _ = SetFocus(Some(self.edit)); }
                 }
                 paint = false;
             }
@@ -1661,10 +1649,11 @@ impl App {
                     self.sugg_sel = if self.sugg_sel < 0 && d < 0 { n - 1 } else { (self.sugg_sel + d).rem_euclid(n) };
                     let u = self.sugg[self.sugg_sel as usize].url.clone();
                     self.set_edit(&u);
-                    unsafe {
-                        SendMessageW(self.edit, 0x00B1, Some(WPARAM(u.len())), Some(LPARAM(u.len() as isize)));
-                        let _ = InvalidateRect(Some(self.popup), None, false);
-                    }
+                    self.completion.clear();
+                    self.completion_target.clear();
+                    let end = u.encode_utf16().count();
+                    self.select_edit_range(end, end);
+                    unsafe { let _ = InvalidateRect(Some(self.popup), None, false); }
                 }
                 paint = false;
             }
@@ -2226,42 +2215,41 @@ impl App {
         }
     }
 
-    pub fn paint_completion_for_edit(&self, dc: HDC) {
-        if self.completion.is_empty() { return; }
-        let typed = self.edit_text();
-        let mut start = 0u32;
-        let mut end = 0u32;
-        unsafe {
-            SendMessageW(
-                self.edit,
-                0x00B0,
-                Some(WPARAM(&mut start as *mut u32 as usize)),
-                Some(LPARAM(&mut end as *mut u32 as isize)),
-            );
-        }
-        if start != end || end as usize != typed.encode_utf16().count() { return; }
-        let old = unsafe { SelectObject(dc, self.fonts.bold.0.into()) };
-        unsafe {
-            SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, COLORREF(self.col().dim));
-            let prefix: Vec<u16> = typed.encode_utf16().collect();
-            let mut size = SIZE::default();
-            let _ = GetTextExtentPoint32W(dc, &prefix, &mut size);
-            let margins = SendMessageW(self.edit, 0x00D4 /* EM_GETMARGINS */, Some(WPARAM(0)), Some(LPARAM(0))).0 as u32;
-            let left_margin = (margins & 0xFFFF) as i32;
-            let mut bounds = RECT::default();
-            let _ = GetClientRect(self.edit, &mut bounds);
-            let mut r = RECT { left: left_margin + size.cx, top: bounds.top, right: bounds.right, bottom: bounds.bottom };
-            let mut suffix: Vec<u16> = self.completion.encode_utf16().collect();
-            let _ = DrawTextW(dc, &mut suffix, &mut r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
-            let _ = SelectObject(dc, old);
-        }
+    pub fn paint_completion_for_edit(&self, _dc: HDC) {
+        // Saran kini teks terseleksi nyata di EDIT; tidak ada teks bayangan yang digambar manual.
     }
 
     fn set_edit(&self, s: &str) {
         SETTING_TEXT.set(true);
         let _ = unsafe { SetWindowTextW(self.edit, &HSTRING::from(s)) };
         SETTING_TEXT.set(false);
+    }
+
+    fn select_edit_range(&self, start: usize, end: usize) {
+        unsafe {
+            SendMessageW(self.edit, 0x00B1 /* EM_SETSEL */, Some(WPARAM(start)), Some(LPARAM(end as isize)));
+        }
+    }
+
+    /// Tampilkan saran sebagai teks terseleksi di dalam EDIT, bukan teks gambar manual.
+    fn show_completion_in_edit(&mut self, typed: &str) {
+        if self.completion.is_empty() || self.completion_target.is_empty() {
+            return;
+        }
+        let start = typed.encode_utf16().count();
+        if !self.completion_target.eq_ignore_ascii_case(typed)
+            || self.completion_target.get(..typed.len()).is_none_or(|p| !p.eq_ignore_ascii_case(typed))
+            || start >= self.completion_target.encode_utf16().count()
+        {
+            return;
+        }
+        let full = self.completion_target.clone();
+        self.set_edit(&full);
+        let end = full.encode_utf16().count();
+        self.select_edit_range(start, end);
+        // EN_CHANGE yang datang setelah pengisian teks harus mengulang saran,
+        // tetapi tidak boleh memanggil completion untuk teks lengkap yang tadi terseleksi.
+        let _ = unsafe { InvalidateRect(Some(self.edit), None, false) };
     }
 
     fn show_suggest(&mut self) {
@@ -2285,6 +2273,7 @@ impl App {
         self.sugg.clear();
         self.sugg_sel = -1;
         self.completion.clear();
+        self.completion_target.clear();
         let _ = unsafe { ShowWindow(self.popup, SW_HIDE) };
     }
 
@@ -2555,7 +2544,7 @@ mod tests {
             last_death: None, tabs: vec![], active: 0, next_id: 1, closed: vec![], icons: HashMap::new(),
             fav_bytes: HashMap::new(), groups: vec![], modals: vec![], dpi: 96, fonts: Fonts::new(96), dark: true,
             edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, scroll: 0,
-            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), log_source: None, minimized: false,
+            typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), completion_target: String::new(), log_source: None, minimized: false,
             page_full: false, user_full: false, windowed: None, wall: None, painting: None, mem: vec![],
             minute: 99, content: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
             tog: [0.0; 6], side_scroll: 0, offer_w: 0, side_seen: 0, place: None, is_default: false, spin: 0.0,
@@ -2611,10 +2600,11 @@ mod tests {
 
     #[test]
     fn inline_completion_uses_visited_url_host() {
-        let candidates = vec![Bookmark { url: "https://speedtest.net/result".into(), title: "Speedtest".into() }];
-        assert_eq!(inline_completion("speedtest", &candidates), ".net/result");
-        assert_eq!(inline_completion("speed", &candidates), "test.net/result");
-        assert_eq!(inline_completion("other", &candidates), "");
+        let marks = vec![Bookmark { url: "https://speedtest.net/result".into(), title: "Speedtest".into() }];
+        let history = vec![Visit { url: "http://www.speedtest.net/".into(), title: "Speedtest".into(), time: 1 }];
+        assert_eq!(inline_completion("speedtest", &marks, &history), ("https://speedtest.net/result".into(), ".net".into()));
+        assert_eq!(inline_completion("SPEED", &marks, &history), ("https://speedtest.net/result".into(), "test.net".into()));
+        assert_eq!(inline_completion("other", &marks, &history), (String::new(), String::new()));
     }
 
     #[test]

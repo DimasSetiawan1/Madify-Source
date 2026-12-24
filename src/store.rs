@@ -300,6 +300,42 @@ pub fn suggest(q: &str, marks: &[Bookmark], history: &[Visit], max: usize) -> Ve
     out
 }
 
+/// Alamat lengkap yang cocok dengan awalan nama host, mencari seluruh riwayat dan bookmark.
+/// Nilai kedua adalah bagian yang perlu dipilih di kotak alamat.
+pub fn host_completion(input: &str, marks: &[Bookmark], history: &[Visit]) -> (String, String) {
+    let input = input.trim();
+    let mut urls = Vec::new();
+    for b in marks {
+        urls.push(&b.url);
+    }
+    for v in history.iter().rev() {
+        urls.push(&v.url);
+    }
+    let mut seen = Vec::new();
+    for url in urls {
+        if seen.iter().any(|u: &&String| *u == url) {
+            continue;
+        }
+        seen.push(url);
+        if let Some(suffix) = host_prefix(input, url) {
+            return (url.clone(), suffix);
+        }
+    }
+    (String::new(), String::new())
+}
+
+/// Cocokkan nama host saja. Skema, `www.`, path, dan query tidak ikut dicocokkan.
+pub fn host_prefix(input: &str, url: &str) -> Option<String> {
+    let input = input.trim().trim_start_matches("www.");
+    if input.is_empty() || input.contains('/') || input.contains('?') || input.contains('#') || input.contains(char::is_whitespace) {
+        return None;
+    }
+    let host = host_of(url).trim_start_matches("www.");
+    let suffix = host.get(input.len()..)?;
+    host.get(..input.len()).filter(|p| p.eq_ignore_ascii_case(input))?;
+    (host.len() > input.len()).then(|| suffix.to_string())
+}
+
 /// Rapikan alamat server DoH. "1.1.1.1" atau nama server saja dilengkapi menjadi alamat penuh.
 pub fn doh_url(t: &str) -> Option<String> {
     let t = t.trim().trim_end_matches('/');
@@ -377,6 +413,25 @@ mod tests {
         assert_eq!(suggest("YOU", &m, &h, 7).len(), 2);
         assert_eq!(suggest("you", &m, &h, 1).len(), 1);
         assert!(suggest("  ", &m, &h, 7).is_empty());
+    }
+
+    #[test]
+    fn kecocokan_host_mentah() {
+        let m = vec![
+            Bookmark { url: "http://www.speedtest.net/result".into(), title: "Speedtest".into() },
+            Bookmark { url: "https://open.spotify.com/".into(), title: "Spotify".into() },
+        ];
+        let h = vec![Visit { url: "https://speedtest.net/x".into(), title: "Speedtest".into(), time: 1 }];
+        assert_eq!(host_prefix("speedtest", "https://speedtest.net/result"), Some(".net".into()));
+        assert_eq!(host_prefix("SPEEDTEST", "http://www.speedtest.net/result"), Some(".net".into()));
+        assert_eq!(host_prefix("www.speedtest", "https://speedtest.net/result"), Some(".net".into()));
+        assert_eq!(host_prefix("speedtest.net", "https://speedtest.net/result"), None);
+        assert_eq!(host_prefix("notfound", "https://speedtest.net/result"), None);
+        assert_eq!(host_prefix("speedtest.net/result", "https://speedtest.net/result"), None);
+        assert_eq!(host_completion("speedtest", &m, &h).0, "http://www.speedtest.net/result");
+        assert_eq!(host_completion("speedtest", &m, &h).1, ".net");
+        assert_eq!(host_completion("open", &m, &h).0, "https://open.spotify.com/");
+        assert_eq!(host_completion("open", &m, &h).1, ".spotify.com");
     }
 
     #[test]
