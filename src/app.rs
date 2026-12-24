@@ -489,6 +489,8 @@ pub struct App {
     marks: Vec<Bookmark>,
     history: Vec<Visit>,
     history_dirty: bool,
+    /// Penulis riwayat di thread latar; None pada App uji tanpa jendela.
+    history_writer: Option<store::HistoryWriter>,
     saved_session: String,
     save_warned: bool,
     env: Option<Env>,
@@ -686,6 +688,7 @@ impl App {
         let mut app = Self {
             hwnd, edit, popup, private, set, marks,
             history: if private { vec![] } else { load(&dir, "riwayat.json").unwrap_or_default() },
+            history_writer: (!private).then(|| store::HistoryWriter::start(dir.clone())),
             dir,
             history_dirty: false,
             saved_session: String::new(),
@@ -1269,7 +1272,21 @@ impl App {
             self.modals.push(Modal::ConfirmQuit);
         } else {
             self.save_all();
+            self.flush_history();
             self.modals.push(Modal::Destroy);
+        }
+    }
+
+    /// Pastikan riwayat benar-benar tersimpan sebelum aplikasi/jendela ditutup:
+    /// tunggu penulisan latar tuntas, lalu tulis sisa perubahan secara sinkron.
+    fn flush_history(&mut self) {
+        if let Some(w) = &self.history_writer {
+            w.flush();
+        }
+        if self.history_dirty && !self.private {
+            if Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "riwayat.json", &self.history) {
+                self.history_dirty = false;
+            }
         }
     }
 
@@ -1334,8 +1351,14 @@ impl App {
         }
         self.save_place();
         if self.history_dirty {
-            self.history_dirty =
-                !Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "riwayat.json", &self.history);
+            // Tulis riwayat di thread latar supaya thread UI tidak terblokir.
+            let raw = serde_json::to_vec(&self.history).unwrap_or_default();
+            if let Some(w) = &self.history_writer {
+                w.submit(raw);
+                self.history_dirty = false;
+            } else {
+                self.history_dirty = !Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "riwayat.json", &self.history);
+            }
         }
         // Tab Bara tidak pernah ditulis ke disk.
         let s = Session {
@@ -1700,7 +1723,11 @@ impl App {
                 }
                 paint = false;
             }
-            Ev::Save => self.save_all(),
+            Ev::Save => {
+                // Windows akan dimatikan: tulis semuanya tanpa menunggu thread latar.
+                self.save_all();
+                self.flush_history();
+            }
             Ev::Tick => {
                 self.ask_update();
                 self.refresh_exts();
@@ -1886,6 +1913,7 @@ impl App {
             Ev::PickImage => self.modals.push(Modal::PickImage),
             Ev::ForceQuit => {
                 self.save_all();
+                self.flush_history();
                 self.modals.push(Modal::Destroy);
             }
             Ev::PopMove(x, y) => {
@@ -2738,7 +2766,7 @@ mod tests {
         App {
             hwnd: HWND::default(), edit: HWND::default(), popup: HWND::default(), menu: HWND::default(),
             dir: std::env::temp_dir(), private: true, set: Settings::default(), marks: vec![], history: vec![],
-            history_dirty: false, saved_session: String::new(), save_warned: false, env: None, env_creating: false,
+            history_dirty: false, history_writer: None, saved_session: String::new(), save_warned: false, env: None, env_creating: false,
             last_death: None, tabs: vec![], active: 0, next_id: 1, closed: vec![], icons: HashMap::new(),
             fav_bytes: HashMap::new(), groups: vec![], modals: vec![], dpi: 96, fonts: Fonts::new(96), dark: true,
             edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, scroll: 0,

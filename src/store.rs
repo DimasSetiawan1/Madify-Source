@@ -168,6 +168,61 @@ pub fn save<T: Serialize + ?Sized>(dir: &Path, name: &str, value: &T) -> bool {
         .is_some()
 }
 
+/// Tulis riwayat di thread latar supaya thread UI tidak terblokir. Hanya satu
+/// penulisan berjalan; permintaan baru menimpa yang belum ditulis (coalescing).
+pub struct HistoryWriter {
+    tx: std::sync::mpsc::Sender<Option<Vec<u8>>>,
+    /// Penanda selesai: satu tanda terkirim setiap satu tulisan selesai.
+    done: std::sync::mpsc::Receiver<()>,
+}
+
+impl HistoryWriter {
+    pub fn start(dir: PathBuf) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+        let (dtx, done) = std::sync::mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            while let Ok(first) = rx.recv() {
+                // None = penanda flush saja, bukan data untuk ditulis.
+                let mut raw = match first {
+                    Some(raw) => raw,
+                    None => {
+                        let _ = dtx.send(());
+                        continue;
+                    }
+                };
+                // Ambil permintaan terbaru yang menumpuk, lalu tulis sekali.
+                while let Ok(next) = rx.try_recv() {
+                    if let Some(next) = next {
+                        raw = next;
+                    }
+                }
+                let _ = save_raw(&dir, "riwayat.json", &raw);
+                let _ = dtx.send(());
+            }
+        });
+        Self { tx, done }
+    }
+
+    /// Kirim isi riwayat (sudah diserialisasi) untuk ditulis di latar.
+    pub fn submit(&self, raw: Vec<u8>) {
+        let _ = self.tx.send(Some(raw));
+    }
+
+    /// Tunggu sampai semua tulisan yang dikirim selesai (dipakai saat keluar).
+    pub fn flush(&self) {
+        while self.done.try_recv().is_ok() {}
+        // Kirim penanda flush, lalu tunggu; penanda tidak menulis apa pun.
+        let _ = self.tx.send(None);
+        let _ = self.done.recv_timeout(std::time::Duration::from_secs(2));
+    }
+}
+
+/// Tulis byte mentah lewat berkas sementara lalu ganti.
+pub fn save_raw(dir: &Path, name: &str, raw: &[u8]) -> bool {
+    let tmp = dir.join(format!("{name}.tmp"));
+    std::fs::write(&tmp, raw).ok().and_then(|_| std::fs::rename(&tmp, dir.join(name)).ok()).is_some()
+}
+
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -462,6 +517,23 @@ mod tests {
             Visit { url: "https://dup.example/".into(), title: "D".into(), time: 2 },
         ];
         assert_eq!(host_completion("dup", &[], &dup).0, "https://dup.example/");
+    }
+
+    #[test]
+    fn penulis_riwayat_latar_dan_flush_menuntaskan() {
+        let d = std::env::temp_dir().join(format!("madify-riwayat-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let w = HistoryWriter::start(d.clone());
+        // Kirim dua versi: versi terakhir (coalescing) yang harus tersimpan.
+        w.submit(b"[{\"url\":\"https://lama.example/\"}]".to_vec());
+        w.submit(b"[{\"url\":\"https://baru.example/\"}]".to_vec());
+        w.flush();
+        let raw = std::fs::read_to_string(d.join("riwayat.json")).unwrap();
+        assert!(raw.contains("baru.example"), "data terakhir harus tersimpan: {raw}");
+        // Tulisan lewat berkas sementara tidak menyisakan atau merusak data lama.
+        assert!(save_raw(&d, "riwayat.json", b"[1]"));
+        assert_eq!(std::fs::read_to_string(d.join("riwayat.json")).unwrap(), "[1]");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
