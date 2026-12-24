@@ -302,14 +302,15 @@ unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {    if m.hwnd 
             VK_ESCAPE => Ev::UrlEsc,
             VK_DOWN => Ev::UrlArrow(1),
             VK_UP => Ev::UrlArrow(-1),
-            // Panah kanan menerima saran hanya bila saran memang sedang tampil.
+            // Panah kanan menerima saran hanya bila akhiran saran masih terseleksi.
             VK_RIGHT => Ev::UrlAccept,
             _ => return false,
         };
         if VIRTUAL_KEY(vk) == VK_RIGHT && crate::app::APP.with(|a| a.borrow().as_ref().map_or(true, |a| !a.has_completion())) {
             return false;
         }
-        if VIRTUAL_KEY(vk) == VK_TAB && crate::app::APP.with(|a| a.borrow().as_ref().map_or(true, |a| !a.has_suggestions())) {
+        // Tab hanya ditahan bila ada saran yang bisa diterima; selain itu diteruskan.
+        if VIRTUAL_KEY(vk) == VK_TAB && crate::app::APP.with(|a| a.borrow().as_ref().map_or(true, |a| !a.has_completion())) {
             return false;
         }
         dispatch(ev);

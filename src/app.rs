@@ -264,6 +264,25 @@ fn enter_target(visible: &str, selected: Option<&str>) -> String {
     }
 }
 
+/// Apakah akhiran saran masih terseleksi di kotak alamat? Hanya bila ya saran
+/// bisa diterima (panah kanan / Tab). `all` adalah teks kotak alamat apa adanya,
+/// `sel` rentang terseleksi (awal, akhir) dalam satuan UTF-16, dan `target` teks
+/// saran lengkap. Akhiran dianggap masih terseleksi bila seleksi menutup dari
+/// akhir teks ketikan sampai ujung teks saran.
+fn suffix_still_selected(all: &str, sel: Option<(u32, u32)>, target: &str) -> bool {
+    if target.is_empty() {
+        return false;
+    }
+    if all != target {
+        return false;
+    }
+    let len = all.encode_utf16().count() as u32;
+    match sel {
+        Some((start, end)) => start < end && end == len,
+        None => false,
+    }
+}
+
 /// Keputusan menampilkan saran: (teks terlihat, akhiran terseleksi).
 fn completion_decision(typed: &str, marks: &[Bookmark], history: &[Visit], off: bool) -> Option<(String, String)> {
     if off {
@@ -2370,9 +2389,17 @@ impl App {
         self.edit_text()
     }
 
+    /// Apakah saran bisa diterima sekarang: teks saran ada dan akhirannya masih terseleksi.
+    fn can_accept_completion(&self) -> bool {
+        if self.completion_target.is_empty() {
+            return false;
+        }
+        suffix_still_selected(&self.edit_text(), self.edit_selection(), &self.completion_target)
+    }
+
     /// Terima saran: jadikan teks kotak alamat, kursor pindah ke ujung.
     fn accept_completion(&mut self) {
-        if self.completion_target.is_empty() {
+        if !self.can_accept_completion() {
             return;
         }
         let target = self.completion_target.clone();
@@ -2436,10 +2463,10 @@ impl App {
         let _ = unsafe { ShowWindow(self.popup, SW_HIDE) };
     }
 
-    pub fn has_suggestions(&self) -> bool { !self.sugg.is_empty() }
-
-    /// Ada saran lengkap yang sedang tampil di kotak alamat?
-    pub fn has_completion(&self) -> bool { !self.completion_target.is_empty() }
+    /// Ada saran lengkap yang bisa diterima sekarang (akhiran masih terseleksi)?
+    pub fn has_completion(&self) -> bool {
+        self.can_accept_completion()
+    }
 
     // ---- tetikus ----
 
@@ -2804,6 +2831,23 @@ mod tests {
         assert!(!a.log_tab_open());
         assert_eq!(a.log_source, None);
         assert!(!a.log_capturing);
+    }
+
+    #[test]
+    fn saran_hanya_diterima_bila_akhiran_masih_terseleksi() {
+        let target = "speedtest.net";
+        let n = target.encode_utf16().count() as u32;
+        // Akhiran ".net" terseleksi dari panjang "speedtest" sampai ujung.
+        let typed = "speedtest".encode_utf16().count() as u32;
+        assert!(suffix_still_selected(target, Some((typed, n)), target));
+        // Tanpa seleksi (kursor di ujung): tidak bisa diterima.
+        assert!(!suffix_still_selected(target, Some((n, n)), target));
+        // Seleksi tidak sampai ujung: tidak bisa diterima.
+        assert!(!suffix_still_selected(target, Some((typed, n - 1)), target));
+        // Teks kotak alamat berbeda dari saran: tidak bisa diterima.
+        assert!(!suffix_still_selected("speedtes", Some((typed, n - 1)), target));
+        // Tanpa saran: tidak bisa diterima.
+        assert!(!suffix_still_selected(target, Some((typed, n)), ""));
     }
 
     #[test]
