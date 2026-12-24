@@ -18,7 +18,10 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
+use windows::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -51,7 +54,10 @@ fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         if let Err(e) = std::fs::create_dir_all(&dir) {
-            fatal(&format!("Folder data tidak bisa dibuat:\n{}\n\n{e}", dir.display()));
+            fatal(&format!(
+                "Folder data tidak bisa dibuat:\n{}\n\n{e}",
+                dir.display()
+            ));
             return;
         }
         // Satu jendela biasa per folder data, supaya riwayat tidak saling menimpa.
@@ -88,8 +94,17 @@ unsafe fn hand_over(tag: &HSTRING, url: Option<String>) {
         }
         let _ = SetForegroundWindow(hwnd);
         if let Some(u) = &url {
-            let c = COPYDATASTRUCT { dwData: COPY_ID, cbData: u.len() as u32, lpData: u.as_ptr() as *mut _ };
-            SendMessageW(hwnd, WM_COPYDATA, None, Some(LPARAM(&c as *const _ as isize)));
+            let c = COPYDATASTRUCT {
+                dwData: COPY_ID,
+                cbData: u.len() as u32,
+                lpData: u.as_ptr() as *mut _,
+            };
+            SendMessageW(
+                hwnd,
+                WM_COPYDATA,
+                None,
+                Some(LPARAM(&c as *const _ as isize)),
+            );
         }
         return;
     }
@@ -115,11 +130,21 @@ pub fn system_dark() -> bool {
 /// Samakan bingkai jendela dengan tema aplikasi (warna judul: Windows 11 saja).
 pub unsafe fn frame_mode(hwnd: HWND, dark: bool, bar: u32) {
     let (on, cap) = (BOOL::from(dark), gfx::cr(bar));
-    let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as *const _, 4);
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_USE_IMMERSIVE_DARK_MODE,
+        &on as *const _ as *const _,
+        4,
+    );
     let _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &cap as *const _ as *const _, 4);
 }
 
-unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -> windows::core::Result<()> {
+unsafe fn run(
+    dir: PathBuf,
+    private: bool,
+    url: Option<String>,
+    tag: &HSTRING,
+) -> windows::core::Result<()> {
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     gfx::startup();
     let inst: HINSTANCE = GetModuleHandleW(None)?.into();
@@ -133,51 +158,146 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
         ..Default::default()
     };
     RegisterClassW(&base);
-    RegisterClassW(&WNDCLASSW { lpszClassName: POPUP, lpfnWndProc: Some(popup_proc), style: CS_DROPSHADOW, ..base });
-    RegisterClassW(&WNDCLASSW { lpszClassName: MENU, lpfnWndProc: Some(menu_proc), style: CS_DROPSHADOW, ..base });
-    RegisterClassW(&WNDCLASSW { lpszClassName: EXTWIN, lpfnWndProc: Some(ext_proc), style: CS_DROPSHADOW, ..base });
+    RegisterClassW(&WNDCLASSW {
+        lpszClassName: POPUP,
+        lpfnWndProc: Some(popup_proc),
+        style: CS_DROPSHADOW,
+        ..base
+    });
+    RegisterClassW(&WNDCLASSW {
+        lpszClassName: MENU,
+        lpfnWndProc: Some(menu_proc),
+        style: CS_DROPSHADOW,
+        ..base
+    });
+    RegisterClassW(&WNDCLASSW {
+        lpszClassName: EXTWIN,
+        lpfnWndProc: Some(ext_proc),
+        style: CS_DROPSHADOW,
+        ..base
+    });
 
     let dpi = GetDpiForSystem() as i32;
     let hwnd = CreateWindowExW(
-        WINDOW_EX_STYLE(0), CLASS, w!("Madify"), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1200 * dpi / 96, 780 * dpi / 96, None, None, Some(inst), None,
+        WINDOW_EX_STYLE(0),
+        CLASS,
+        w!("Madify"),
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        1200 * dpi / 96,
+        780 * dpi / 96,
+        None,
+        None,
+        Some(inst),
+        None,
     )?;
     MAIN.set(hwnd);
     if !private {
         let _ = SetPropW(hwnd, tag, Some(HANDLE(1 as _)));
     }
     let edit = CreateWindowExW(
-        WINDOW_EX_STYLE(0), w!("EDIT"), None, WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-        0, 0, 10, 10, Some(hwnd), Some(HMENU(1 as _)), Some(inst), None,
+        WINDOW_EX_STYLE(0),
+        w!("EDIT"),
+        None,
+        WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+        0,
+        0,
+        10,
+        10,
+        Some(hwnd),
+        Some(HMENU(1 as _)),
+        Some(inst),
+        None,
     )?;
     let popup = CreateWindowExW(
-        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, POPUP, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
+        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+        POPUP,
+        None,
+        WS_POPUP,
+        0,
+        0,
+        10,
+        10,
+        Some(hwnd),
+        None,
+        Some(inst),
+        None,
     )?;
     let menu = CreateWindowExW(
-        WS_EX_TOOLWINDOW, MENU, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
+        WS_EX_TOOLWINDOW,
+        MENU,
+        None,
+        WS_POPUP,
+        0,
+        0,
+        10,
+        10,
+        Some(hwnd),
+        None,
+        Some(inst),
+        None,
     )?;
     let round = DWMWCP_ROUND;
     for w in [popup, menu] {
-        let _ = DwmSetWindowAttribute(w, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, 4);
+        let _ = DwmSetWindowAttribute(
+            w,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            &round as *const _ as *const _,
+            4,
+        );
     }
     let app = App::new(hwnd, edit, popup, menu, dir, private, GetDpiForWindow(hwnd));
     APP.set(Some(app));
     // Tab harus ada lebih dulu: ShowWindow langsung memicu WM_SIZE.
     APP.with_borrow_mut(|a| a.as_mut().unwrap().start(url));
-    let big = APP.with_borrow_mut(|a| a.as_mut().unwrap().saved_place()).is_some_and(|p| {
-        let r = RECT { left: p.0, top: p.1, right: p.2, bottom: p.3 };
-        // Monitornya bisa saja sudah dicabut: bilah atas harus tetap terjangkau.
-        let bar = RECT { bottom: r.top + 40, ..r };
-        if r.right - r.left < 200 || r.bottom - r.top < 200 || MonitorFromRect(&bar, MONITOR_DEFAULTTONULL).is_invalid() {
-            return false;
-        }
-        let wp = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, showCmd: SW_HIDE.0 as u32, rcNormalPosition: r, ..Default::default() };
-        let _ = SetWindowPlacement(hwnd, &wp);
-        p.4
-    });
+    let big = APP
+        .with_borrow_mut(|a| a.as_mut().unwrap().saved_place())
+        .is_some_and(|p| {
+            let r = RECT {
+                left: p.0,
+                top: p.1,
+                right: p.2,
+                bottom: p.3,
+            };
+            // Monitornya bisa saja sudah dicabut: bilah atas harus tetap terjangkau.
+            let bar = RECT {
+                bottom: r.top + 40,
+                ..r
+            };
+            if r.right - r.left < 200
+                || r.bottom - r.top < 200
+                || MonitorFromRect(&bar, MONITOR_DEFAULTTONULL).is_invalid()
+            {
+                return false;
+            }
+            let wp = WINDOWPLACEMENT {
+                length: size_of::<WINDOWPLACEMENT>() as u32,
+                showCmd: SW_HIDE.0 as u32,
+                rcNormalPosition: r,
+                ..Default::default()
+            };
+            let _ = SetWindowPlacement(hwnd, &wp);
+            p.4
+        });
     // Terapkan WM_NCCALCSIZE: bar judul bawaan hilang, bar tab naik ke atas.
-    let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-    let _ = ShowWindow(hwnd, if big { SW_SHOWMAXIMIZED } else { SW_SHOWDEFAULT });
+    let _ = SetWindowPos(
+        hwnd,
+        None,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+    );
+    let _ = ShowWindow(
+        hwnd,
+        if big {
+            SW_SHOWMAXIMIZED
+        } else {
+            SW_SHOWDEFAULT
+        },
+    );
     drain();
     SetTimer(Some(hwnd), 1, 5000, None);
 
@@ -196,7 +316,7 @@ unsafe fn delete_word_left(edit: HWND) {
     let (mut start, mut end) = (0u32, 0u32);
     SendMessageW(
         edit,
-        0x00B0 /* EM_GETSEL */,
+        0x00B0, /* EM_GETSEL */
         Some(WPARAM(&mut start as *mut u32 as usize)),
         Some(LPARAM(&mut end as *mut u32 as isize)),
     );
@@ -211,13 +331,28 @@ unsafe fn delete_word_left(edit: HWND) {
     } else {
         (a, b)
     };
-    SendMessageW(edit, 0x00B1 /* EM_SETSEL */, Some(WPARAM(a)), Some(LPARAM(b as isize)));
+    SendMessageW(
+        edit,
+        0x00B1, /* EM_SETSEL */
+        Some(WPARAM(a)),
+        Some(LPARAM(b as isize)),
+    );
     // Hapus seleksi dengan pesan standar EDIT; WM_CHAR 0x7F justru tersisip
     // sebagai karakter DELETE dan EM_REPLACESEL membuat kontrol tak bisa diketik.
-    SendMessageW(edit, 0x0303 /* WM_CLEAR */, Some(WPARAM(0)), Some(LPARAM(0)));
+    SendMessageW(
+        edit,
+        0x0303, /* WM_CLEAR */
+        Some(WPARAM(0)),
+        Some(LPARAM(0)),
+    );
     // Seleksi dijadikan titik sisip di posisi awal kata yang dihapus, sehingga
     // ketikan berikutnya tidak menimpa teks yang tersisa.
-    SendMessageW(edit, 0x00B1 /* EM_SETSEL */, Some(WPARAM(a)), Some(LPARAM(a as isize)));
+    SendMessageW(
+        edit,
+        0x00B1, /* EM_SETSEL */
+        Some(WPARAM(a)),
+        Some(LPARAM(a as isize)),
+    );
 }
 
 fn delete_range(start: usize, end: usize) -> (usize, usize) {
@@ -262,7 +397,8 @@ fn edit_ctrl_msg(vk: u16) -> Option<(u32, WPARAM, LPARAM)> {
 }
 
 /// Pintasan keyboard dan tombol khusus kotak alamat. Benar bila pesan sudah ditangani.
-unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {    if m.hwnd != hwnd && m.hwnd != edit {
+unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {
+    if m.hwnd != hwnd && m.hwnd != edit {
         return false;
     }
     if m.message == WM_LBUTTONDOWN && m.hwnd == edit && GetFocus() != edit {
@@ -292,7 +428,9 @@ unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {    if m.hwnd 
     if m.hwnd == edit {
         // EDIT bawaan tidak paham Ctrl+A/C/V/X/Z; teruskan lewat pesan standar.
         if GetKeyState(VK_CONTROL.0 as i32) < 0 {
-            let Some((msg, wp, lp)) = edit_ctrl_msg(vk) else { return false };
+            let Some((msg, wp, lp)) = edit_ctrl_msg(vk) else {
+                return false;
+            };
             SendMessageW(edit, msg, Some(wp), Some(lp));
             return true;
         }
@@ -306,10 +444,14 @@ unsafe fn pre_translate(m: &MSG, hwnd: HWND, edit: HWND) -> bool {    if m.hwnd 
             VK_RIGHT => Ev::UrlAccept,
             _ => return false,
         };
-        if VIRTUAL_KEY(vk) == VK_RIGHT && crate::app::APP.with(|a| a.borrow().as_ref().map_or(true, |a| !a.has_completion())) {
+        if VIRTUAL_KEY(vk) == VK_RIGHT
+            && crate::app::APP.with(|a| a.borrow().as_ref().map_or(true, |a| !a.has_completion()))
+        {
             return false;
         }
-        if VIRTUAL_KEY(vk) == VK_TAB && crate::app::APP.with(|a| a.borrow().as_ref().map_or(true, |a| !a.has_suggestions())) {
+        if VIRTUAL_KEY(vk) == VK_TAB
+            && crate::app::APP.with(|a| a.borrow().as_ref().map_or(true, |a| !a.has_suggestions()))
+        {
             return false;
         }
         dispatch(ev);
@@ -337,12 +479,24 @@ unsafe fn frame_px(hwnd: HWND) -> i32 {
 
 unsafe fn hit_test(hwnd: HWND, lp: LPARAM) -> u32 {
     let (x, y) = client_xy(hwnd, lp);
-    let at = APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(|a| a.strip_at(x, y)))).unwrap_or(0);
+    let at = APP
+        .with(|a| {
+            a.try_borrow()
+                .ok()
+                .and_then(|a| a.as_ref().map(|a| a.strip_at(x, y)))
+        })
+        .unwrap_or(0);
     let mut r = RECT::default();
     let _ = GetClientRect(hwnd, &mut r);
     let edge = frame_px(hwnd);
     if at != 0 && y < edge * 2 / 3 && !IsZoomed(hwnd).as_bool() {
-        return if x < edge * 2 { HTTOPLEFT } else if x > r.right - edge * 2 { HTTOPRIGHT } else { HTTOP };
+        return if x < edge * 2 {
+            HTTOPLEFT
+        } else if x > r.right - edge * 2 {
+            HTTOPRIGHT
+        } else {
+            HTTOP
+        };
     }
     match at {
         1 => HTCAPTION,
@@ -403,16 +557,28 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let top = p.rgrc[0].top;
             let r = DefWindowProcW(hwnd, msg, wp, lp);
             let framed = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
-            p.rgrc[0].top = top + if framed && IsZoomed(hwnd).as_bool() { frame_px(hwnd) } else { 0 };
+            p.rgrc[0].top = top
+                + if framed && IsZoomed(hwnd).as_bool() {
+                    frame_px(hwnd)
+                } else {
+                    0
+                };
             return r;
         }
         WM_NCHITTEST => {
             let r = DefWindowProcW(hwnd, msg, wp, lp);
-            return if r.0 as u32 == HTCLIENT { LRESULT(hit_test(hwnd, lp) as isize) } else { r };
+            return if r.0 as u32 == HTCLIENT {
+                LRESULT(hit_test(hwnd, lp) as isize)
+            } else {
+                r
+            };
         }
         WM_NCMOUSEMOVE => {
             let mut t = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: hwnd, dwHoverTime: 0,
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE | TME_NONCLIENT,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
             };
             let _ = TrackMouseEvent(&mut t);
             let (x, y) = client_xy(hwnd, lp);
@@ -451,7 +617,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_MOUSEMOVE => {
             let mut t = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0,
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
             };
             let _ = TrackMouseEvent(&mut t);
             let (x, y) = xy(lp);
@@ -460,19 +629,32 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_MOUSELEAVE => dispatch(Ev::MouseLeave),
         WM_MOUSEWHEEL => dispatch(Ev::Wheel((wp.0 >> 16) as i16 as i32)),
         WM_XBUTTONUP => {
-            dispatch(Ev::Cmd(if (wp.0 >> 16) & 1 != 0 { app::Cmd::Back } else { app::Cmd::Forward }));
+            dispatch(Ev::Cmd(if (wp.0 >> 16) & 1 != 0 {
+                app::Cmd::Back
+            } else {
+                app::Cmd::Forward
+            }));
             return LRESULT(1);
         }
         WM_DPICHANGED => {
             let r = *(lp.0 as *const RECT);
             dispatch(Ev::Dpi(wp.0 as u32 & 0xffff));
             let _ = SetWindowPos(
-                hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE,
+                hwnd,
+                None,
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
             );
         }
         WM_GETMINMAXINFO => {
             let d = GetDpiForWindow(hwnd).max(96) as i32;
-            (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 480 * d / 96, y: 360 * d / 96 };
+            (*(lp.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT {
+                x: 480 * d / 96,
+                y: 360 * d / 96,
+            };
         }
         WM_COPYDATA => {
             let c = &*(lp.0 as *const COPYDATASTRUCT);
@@ -574,7 +756,9 @@ unsafe extern "system" fn ext_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 pub fn pick_image(owner: HWND) -> Option<PathBuf> {
     let mut buf = [0u16; 1024];
     let title = HSTRING::from(lang::tr("Pilih wallpaper"));
-    let filter: Vec<u16> = "JPG, PNG, BMP\0*.jpg;*.jpeg;*.png;*.bmp\0\0".encode_utf16().collect();
+    let filter: Vec<u16> = "JPG, PNG, BMP\0*.jpg;*.jpeg;*.png;*.bmp\0\0"
+        .encode_utf16()
+        .collect();
     let mut o = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: owner,
@@ -605,7 +789,10 @@ mod tests {
         assert_eq!(word_start_str("kata   ", 7), 0);
 
         let url = "https://contoh.test/a.b";
-        assert_eq!(word_start_str(url, url.encode_utf16().count()), url.encode_utf16().count() - 1);
+        assert_eq!(
+            word_start_str(url, url.encode_utf16().count()),
+            url.encode_utf16().count() - 1
+        );
 
         let text = "awal 🌋é";
         let caret = text.encode_utf16().count();

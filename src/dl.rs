@@ -5,7 +5,12 @@ use super::*;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation;
 
 #[derive(Clone, Copy, PartialEq)]
-enum State { Run, Paused, Done, Stopped }
+enum State {
+    Run,
+    Paused,
+    Done,
+    Stopped,
+}
 
 pub struct Dl {
     op: Option<ICoreWebView2DownloadOperation>,
@@ -27,17 +32,27 @@ pub struct Dl {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Saved { path: PathBuf, host: String, size: i64 }
+struct Saved {
+    path: PathBuf,
+    host: String,
+    size: i64,
+}
 
 /// Byte per detik dari jejak (waktu, byte). Saat data berhenti datang, angkanya ikut turun.
 fn rate(m: &VecDeque<(Instant, i64)>, now: Instant) -> f64 {
-    let (Some(a), Some(b)) = (m.front(), m.back()) else { return 0.0 };
+    let (Some(a), Some(b)) = (m.front(), m.back()) else {
+        return 0.0;
+    };
     let quiet = now.duration_since(b.0).as_secs_f64();
     if quiet > 5.0 {
         return 0.0;
     }
     let secs = b.0.duration_since(a.0).as_secs_f64() + (quiet - 1.0).max(0.0);
-    if secs < 0.2 { 0.0 } else { (b.1 - a.1) as f64 / secs }
+    if secs < 0.2 {
+        0.0
+    } else {
+        (b.1 - a.1) as f64 / secs
+    }
 }
 
 pub fn size(b: f64) -> String {
@@ -46,7 +61,11 @@ pub fn size(b: f64) -> String {
         b if b >= 1048576.0 => (b / 1048576.0, "MB"),
         b => (b / 1024.0, "KB"),
     };
-    if u == "KB" || v >= 100.0 { format!("{v:.0} {u}") } else { format!("{v:.1} {u}") }
+    if u == "KB" || v >= 100.0 {
+        format!("{v:.0} {u}")
+    } else {
+        format!("{v:.1} {u}")
+    }
 }
 
 fn left(secs: f64) -> String {
@@ -62,16 +81,36 @@ impl Dl {
     #[cfg(test)]
     pub(super) fn running_for_test(tab: u64) -> Self {
         Self {
-            op: None, tab, keep: false, path: PathBuf::new(), host: String::new(), got: 0, total: 0, state: State::Run,
-            why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
+            op: None,
+            tab,
+            keep: false,
+            path: PathBuf::new(),
+            host: String::new(),
+            got: 0,
+            total: 0,
+            state: State::Run,
+            why: "",
+            marks: VecDeque::new(),
+            speed: 0.0,
+            active: Duration::ZERO,
+            last: Instant::now(),
         }
     }
 
     fn name(&self) -> String {
-        self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+        self.path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
     fn part(&self) -> f32 {
-        if self.state == State::Done { 1.0 } else if self.total > 0 { (self.got as f32 / self.total as f32).clamp(0.0, 1.0) } else { 0.0 }
+        if self.state == State::Done {
+            1.0
+        } else if self.total > 0 {
+            (self.got as f32 / self.total as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
     }
     fn poll(&mut self) {
         let Some(op) = &self.op else { return };
@@ -105,19 +144,34 @@ impl Dl {
             self.marks.clear();
         }
         self.state = state;
-        self.speed = if state == State::Run { rate(&self.marks, now) } else { 0.0 };
+        self.speed = if state == State::Run {
+            rate(&self.marks, now)
+        } else {
+            0.0
+        };
     }
     fn info(&self) -> String {
-        let (got, total, speed) = (size(self.got as f64), size(self.total as f64), size(self.speed));
+        let (got, total, speed) = (
+            size(self.got as f64),
+            size(self.total as f64),
+            size(self.speed),
+        );
         match self.state {
-            State::Run if self.total > 0 && self.speed > 0.0 => {
-                trf("{} dari {}  ·  {}/dtk  ·  sisa {}", &[&got, &total, &speed, &left((self.total - self.got) as f64 / self.speed)])
-            }
+            State::Run if self.total > 0 && self.speed > 0.0 => trf(
+                "{} dari {}  ·  {}/dtk  ·  sisa {}",
+                &[
+                    &got,
+                    &total,
+                    &speed,
+                    &left((self.total - self.got) as f64 / self.speed),
+                ],
+            ),
             State::Run => trf("{}  ·  {}/dtk", &[&got, &speed]),
             State::Paused => trf("Dijeda  ·  {} dari {}", &[&got, &total]),
-            State::Done if self.active.as_secs_f64() > 0.3 => {
-                trf("Selesai  ·  {}  ·  rata-rata {}/dtk", &[&got, &size(self.got as f64 / self.active.as_secs_f64())])
-            }
+            State::Done if self.active.as_secs_f64() > 0.3 => trf(
+                "Selesai  ·  {}  ·  rata-rata {}/dtk",
+                &[&got, &size(self.got as f64 / self.active.as_secs_f64())],
+            ),
             State::Done => trf("Selesai  ·  {}", &[&got]),
             State::Stopped => tr(self.why).into(),
         }
@@ -143,18 +197,44 @@ impl App {
         }
         for d in load::<Vec<Saved>>(&self.dir, "unduhan.json").unwrap_or_default() {
             self.dls.items.push(Dl {
-                op: None, tab: 0, keep: true, path: d.path, host: d.host, got: d.size, total: d.size, state: State::Done, why: "",
-                marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
+                op: None,
+                tab: 0,
+                keep: true,
+                path: d.path,
+                host: d.host,
+                got: d.size,
+                total: d.size,
+                state: State::Done,
+                why: "",
+                marks: VecDeque::new(),
+                speed: 0.0,
+                active: Duration::ZERO,
+                last: Instant::now(),
             });
         }
     }
 
     fn save_dls(&mut self) {
-        let v: Vec<Saved> = self.dls.items.iter().filter(|d| d.keep && d.state == State::Done)
-            .map(|d| Saved { path: d.path.clone(), host: d.host.clone(), size: d.got }).collect();
+        let v: Vec<Saved> = self
+            .dls
+            .items
+            .iter()
+            .filter(|d| d.keep && d.state == State::Done)
+            .map(|d| Saved {
+                path: d.path.clone(),
+                host: d.host.clone(),
+                size: d.got,
+            })
+            .collect();
         let v = &v[v.len().saturating_sub(100)..];
         if !self.private {
-            Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "unduhan.json", v);
+            Self::store(
+                &self.dir,
+                &mut self.save_warned,
+                &mut self.modals,
+                "unduhan.json",
+                v,
+            );
         }
     }
 
@@ -162,8 +242,19 @@ impl App {
         let i = self.index(tab);
         let keep = !self.private && i.is_none_or(|i| self.tabs[i].burn.is_none());
         let mut d = Dl {
-            host: host_of(&engine::dl_url(&op)).into(), op: Some(op), tab, keep, path: PathBuf::new(), got: 0, total: 0, state: State::Run,
-            why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
+            host: host_of(&engine::dl_url(&op)).into(),
+            op: Some(op),
+            tab,
+            keep,
+            path: PathBuf::new(),
+            got: 0,
+            total: 0,
+            state: State::Run,
+            why: "",
+            marks: VecDeque::new(),
+            speed: 0.0,
+            active: Duration::ZERO,
+            last: Instant::now(),
         };
         d.poll();
         self.dls.items.push(d);
@@ -187,14 +278,31 @@ impl App {
     }
 
     pub(super) fn dl_act(&mut self, i: usize, what: u8) {
-        let Some(d) = self.dls.items.get_mut(i) else { return };
+        let Some(d) = self.dls.items.get_mut(i) else {
+            return;
+        };
         match (what, &d.op) {
-            (0 | 3, _) if !d.path.exists() => self.modals.push(Modal::Msg(tr("Berkasnya sudah tidak ada di folder unduhan.").into())),
+            (0 | 3, _) if !d.path.exists() => self.modals.push(Modal::Msg(
+                tr("Berkasnya sudah tidak ada di folder unduhan.").into(),
+            )),
             (0, _) => unsafe {
-                windows::Win32::UI::Shell::ShellExecuteW(Some(self.hwnd), w!("open"), &HSTRING::from(d.path.as_path()), None, None, SW_SHOWNORMAL);
+                windows::Win32::UI::Shell::ShellExecuteW(
+                    Some(self.hwnd),
+                    w!("open"),
+                    &HSTRING::from(d.path.as_path()),
+                    None,
+                    None,
+                    SW_SHOWNORMAL,
+                );
             },
             (1, Some(op)) => {
-                let _ = unsafe { if d.state == State::Run { op.Pause() } else { op.Resume() } };
+                let _ = unsafe {
+                    if d.state == State::Run {
+                        op.Pause()
+                    } else {
+                        op.Resume()
+                    }
+                };
                 d.marks.clear();
             }
             (2, Some(op)) => {
@@ -202,7 +310,9 @@ impl App {
             }
             (3, _) => {
                 use std::os::windows::process::CommandExt;
-                let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", d.path.display())).spawn();
+                let _ = std::process::Command::new("explorer.exe")
+                    .raw_arg(format!("/select,\"{}\"", d.path.display()))
+                    .spawn();
             }
             // Berkas yang ditahan pemeriksaan keamanan diputuskan di panel bawaan mesin.
             (5, _) => {
@@ -226,7 +336,10 @@ impl Dls {
     }
 
     fn count(&self, tab: u64) -> i32 {
-        self.items.iter().filter(|d| d.tab == tab && d.state == State::Run).count() as i32
+        self.items
+            .iter()
+            .filter(|d| d.tab == tab && d.state == State::Run)
+            .count() as i32
     }
 
     /// Perbarui unduhan yang masih memegang operasi COM. Mengembalikan `true` bila ada
@@ -249,11 +362,18 @@ impl Dls {
 }
 
 impl App {
-
     /// Lebar pil unduhan di toolbar; 0 bila tidak ada unduhan pada sesi ini.
     pub(super) fn dl_pill_w(&self, w: i32) -> i32 {
-        let show = self.dls.items.iter().any(|d| d.op.is_some() || d.active > Duration::ZERO);
-        if show && w > self.s(700) { self.s(150) } else { 0 }
+        let show = self
+            .dls
+            .items
+            .iter()
+            .any(|d| d.op.is_some() || d.active > Duration::ZERO);
+        if show && w > self.s(700) {
+            self.s(150)
+        } else {
+            0
+        }
     }
 
     pub(super) fn paint_dl_pill(&mut self, c: &Canvas, r: RECT) {
@@ -262,20 +382,55 @@ impl App {
         let g = self.glow(Hit::Downloads);
         c.round(&r, s(16), op(lerp(k.hover, self.ac(), g * 0.6)));
         c.round(&inset(&r, 1), s(15), op(lerp(k.field, k.hover, g)));
-        let run: Vec<&Dl> = self.dls.items.iter().filter(|d| d.state == State::Run).collect();
-        let (got, total) = run.iter().fold((0i64, 0i64), |a, d| (a.0 + d.got, a.1 + d.total.max(d.got)));
-        let part = if run.is_empty() { 1.0 } else { got as f32 / total.max(1) as f32 };
+        let run: Vec<&Dl> = self
+            .dls
+            .items
+            .iter()
+            .filter(|d| d.state == State::Run)
+            .collect();
+        let (got, total) = run
+            .iter()
+            .fold((0i64, 0i64), |a, d| (a.0 + d.got, a.1 + d.total.max(d.got)));
+        let part = if run.is_empty() {
+            1.0
+        } else {
+            got as f32 / total.max(1) as f32
+        };
         let d = rect(r.left + s(7), r.top + s(6), s(20), s(20));
         c.arc(&d, s(2), op(k.hover), 0.0, 360.0);
         c.arc(&d, s(2), op(self.ac()), -90.0, (360.0 * part).max(6.0));
         c.text("\u{E896}", &d, &self.fonts.tiny, self.ac(), CENTER);
         let text = if run.is_empty() {
-            let d = self.dls.items.iter().rev().find(|d| d.op.is_some() || d.active > Duration::ZERO);
-            tr(match d.map(|d| d.state) { Some(State::Paused) => "Dijeda", Some(State::Stopped) => "Unduhan", _ => "Selesai" }).to_string()
+            let d = self
+                .dls
+                .items
+                .iter()
+                .rev()
+                .find(|d| d.op.is_some() || d.active > Duration::ZERO);
+            tr(match d.map(|d| d.state) {
+                Some(State::Paused) => "Dijeda",
+                Some(State::Stopped) => "Unduhan",
+                _ => "Selesai",
+            })
+            .to_string()
         } else {
-            format!("{:.0}%  ·  {}/s", part * 100.0, size(run.iter().map(|d| d.speed).sum()))
+            format!(
+                "{:.0}%  ·  {}/s",
+                part * 100.0,
+                size(run.iter().map(|d| d.speed).sum())
+            )
         };
-        c.text(&text, &RECT { left: r.left + s(33), right: r.right - s(4), ..r }, &self.fonts.small, k.text, LEFT);
+        c.text(
+            &text,
+            &RECT {
+                left: r.left + s(33),
+                right: r.right - s(4),
+                ..r
+            },
+            &self.fonts.small,
+            k.text,
+            LEFT,
+        );
         self.hits.push((r, Hit::Downloads));
     }
 
@@ -293,16 +448,29 @@ impl App {
         let n = self.dls.items.len();
         self.scroll_max = (s(150) + n as i32 * rh - (area.bottom - area.top)).max(0);
         let y0 = area.top + s(20) - self.scroll;
-        let run = self.dls.items.iter().filter(|d| d.state == State::Run).count();
+        let run = self
+            .dls
+            .items
+            .iter()
+            .filter(|d| d.state == State::Run)
+            .count();
         let sub = if run > 0 {
-            trf("{} berjalan  ·  {}/dtk", &[&run, &size(self.dls.items.iter().map(|d| d.speed).sum())])
+            trf(
+                "{} berjalan  ·  {}/dtk",
+                &[&run, &size(self.dls.items.iter().map(|d| d.speed).sum())],
+            )
         } else {
             trf("{} berkas", &[&n])
         };
         self.hero(&c, rect(x, y0, w, s(104)), tr("Unduhan"), &sub, "\u{E896}");
         let y1 = y0 + s(120);
         if n == 0 {
-            self.empty(&c, rect(x, y1, w, s(160)), "\u{E896}", tr("Belum ada unduhan"));
+            self.empty(
+                &c,
+                rect(x, y1, w, s(160)),
+                "\u{E896}",
+                tr("Belum ada unduhan"),
+            );
         }
         for at in 0..n {
             let i = n - 1 - at; // terbaru di atas
@@ -315,13 +483,24 @@ impl App {
             }
             self.card(&c, &r, 0.0);
             let d = &self.dls.items[i];
-            let (state, part, name, host, info, why) = (d.state, d.part(), d.name(), d.host.clone(), d.info(), d.why);
+            let (state, part, name, host, info, why) =
+                (d.state, d.part(), d.name(), d.host.clone(), d.info(), d.why);
             let resumable = d.op.as_ref().is_some_and(engine::dl_can_resume);
             // tombol, dari kanan ke kiri
             let mut acts: Vec<(&str, &str, u8, bool)> = match state {
-                State::Run => vec![("\u{E711}", "Batal", 2, false), ("\u{E769}", "Jeda", 1, false)],
-                State::Paused => vec![("\u{E711}", "Batal", 2, false), ("\u{E768}", "Lanjut", 1, true)],
-                State::Done => vec![("\u{E8BB}", "", 4, false), ("\u{E8B7}", "Folder", 3, false), ("\u{E8A7}", "Buka", 0, true)],
+                State::Run => vec![
+                    ("\u{E711}", "Batal", 2, false),
+                    ("\u{E769}", "Jeda", 1, false),
+                ],
+                State::Paused => vec![
+                    ("\u{E711}", "Batal", 2, false),
+                    ("\u{E768}", "Lanjut", 1, true),
+                ],
+                State::Done => vec![
+                    ("\u{E8BB}", "", 4, false),
+                    ("\u{E8B7}", "Folder", 3, false),
+                    ("\u{E8A7}", "Buka", 0, true),
+                ],
                 State::Stopped => vec![("\u{E8BB}", "", 4, false)],
             };
             if state == State::Stopped && why == engine::DL_HELD {
@@ -333,39 +512,115 @@ impl App {
             for (g, label, what, main) in acts {
                 let hit = Hit::Dl(i, what);
                 if label.is_empty() {
-                    self.button(&c, rect(end - s(32), r.top + s(16), s(32), s(32)), g, hit, true, Some(k.dim));
+                    self.button(
+                        &c,
+                        rect(end - s(32), r.top + s(16), s(32), s(32)),
+                        g,
+                        hit,
+                        true,
+                        Some(k.dim),
+                    );
                     end -= s(38);
                 } else {
                     let bw = c.text_width(tr(label), &self.fonts.semi) + s(56);
-                    self.pill(&c, rect(end - bw, r.top + s(15), bw, s(34)), g, label, hit, main);
+                    self.pill(
+                        &c,
+                        rect(end - bw, r.top + s(15), bw, s(34)),
+                        g,
+                        label,
+                        hit,
+                        main,
+                    );
                     end -= bw + s(8);
                 }
             }
             // lingkaran persentase
             let ring = rect(r.left + s(16), r.top + s(18), s(52), s(52));
             c.arc(&ring, s(5), op(k.hover), 0.0, 360.0);
-            let color = if state == State::Stopped { 0xe0263c } else { self.ac() };
+            let color = if state == State::Stopped {
+                0xe0263c
+            } else {
+                self.ac()
+            };
             if part > 0.0 {
                 c.arc(&ring, s(5), op(color), -90.0, (360.0 * part).max(4.0));
             }
             match state {
                 State::Done => c.text("\u{E73E}", &ring, &self.fonts.icon, color, CENTER),
                 State::Stopped => c.text("\u{E7BA}", &ring, &self.fonts.icon, color, CENTER),
-                _ => c.text(&format!("{:.0}%", part * 100.0), &ring, &self.fonts.semi, k.text, CENTER),
+                _ => c.text(
+                    &format!("{:.0}%", part * 100.0),
+                    &ring,
+                    &self.fonts.semi,
+                    k.text,
+                    CENTER,
+                ),
             }
             let l = r.left + s(84);
-            c.text(&name, &RECT { left: l, top: r.top + s(12), right: end - s(8), bottom: r.top + s(34) }, &self.fonts.bold, k.text, LEFT);
-            c.text(&host, &RECT { left: l, top: r.top + s(33), right: end - s(8), bottom: r.top + s(52) }, &self.fonts.small, k.dim, LEFT);
-            c.text(&info, &RECT { left: l, top: r.top + s(53), right: r.right - s(90), bottom: r.top + s(72) }, &self.fonts.small, k.text, LEFT);
+            c.text(
+                &name,
+                &RECT {
+                    left: l,
+                    top: r.top + s(12),
+                    right: end - s(8),
+                    bottom: r.top + s(34),
+                },
+                &self.fonts.bold,
+                k.text,
+                LEFT,
+            );
+            c.text(
+                &host,
+                &RECT {
+                    left: l,
+                    top: r.top + s(33),
+                    right: end - s(8),
+                    bottom: r.top + s(52),
+                },
+                &self.fonts.small,
+                k.dim,
+                LEFT,
+            );
+            c.text(
+                &info,
+                &RECT {
+                    left: l,
+                    top: r.top + s(53),
+                    right: r.right - s(90),
+                    bottom: r.top + s(72),
+                },
+                &self.fonts.small,
+                k.text,
+                LEFT,
+            );
             if matches!(state, State::Run | State::Paused) {
                 let bar = rect(l, r.bottom - s(13), r.right - s(18) - l, s(5));
                 c.round(&bar, s(2), op(k.hover));
                 let fill = ((bar.right - bar.left) as f32 * part) as i32;
                 if fill > 0 {
-                    c.round2(&RECT { right: bar.left + fill.max(s(5)), ..bar }, s(2), ga, gb);
+                    c.round2(
+                        &RECT {
+                            right: bar.left + fill.max(s(5)),
+                            ..bar
+                        },
+                        s(2),
+                        ga,
+                        gb,
+                    );
                 }
                 let pct = format!("{:.1}%", part * 100.0);
-                c.text(&pct, &RECT { left: r.right - s(90), top: r.top + s(53), right: r.right - s(18), bottom: r.top + s(72) }, &self.fonts.semi, k.text, RIGHT);
+                c.text(
+                    &pct,
+                    &RECT {
+                        left: r.right - s(90),
+                        top: r.top + s(53),
+                        right: r.right - s(18),
+                        bottom: r.top + s(72),
+                    },
+                    &self.fonts.semi,
+                    k.text,
+                    RIGHT,
+                );
             }
         }
     }
@@ -380,7 +635,9 @@ mod tests {
         let t = Instant::now();
         let at = |ms: u64| t + Duration::from_millis(ms);
         // 2 MB per detik, dicatat tiap 500 ms
-        let m: VecDeque<_> = (0..=6).map(|i| (at(i * 500), i as i64 * 1_000_000)).collect();
+        let m: VecDeque<_> = (0..=6)
+            .map(|i| (at(i * 500), i as i64 * 1_000_000))
+            .collect();
         assert_eq!(rate(&m, at(3000)).round(), 2_000_000.0);
         assert_eq!(rate(&m, at(3400)).round(), 2_000_000.0);
         assert!(rate(&m, at(6000)) < 1_300_000.0);
@@ -405,15 +662,32 @@ mod tests {
 
     fn dl(tab: u64, state: State) -> Dl {
         Dl {
-            op: None, tab, keep: false, path: PathBuf::new(), host: String::new(), got: 0, total: 0,
-            state, why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
+            op: None,
+            tab,
+            keep: false,
+            path: PathBuf::new(),
+            host: String::new(),
+            got: 0,
+            total: 0,
+            state,
+            why: "",
+            marks: VecDeque::new(),
+            speed: 0.0,
+            active: Duration::ZERO,
+            last: Instant::now(),
         }
     }
 
     #[test]
     fn hitung_unduhan_per_tab() {
-        let dls = [dl(7, State::Run), dl(7, State::Run), dl(7, State::Done), dl(7, State::Paused),
-            dl(8, State::Run), dl(0, State::Run)];
+        let dls = [
+            dl(7, State::Run),
+            dl(7, State::Run),
+            dl(7, State::Done),
+            dl(7, State::Paused),
+            dl(8, State::Run),
+            dl(0, State::Run),
+        ];
         let mut app = super::super::tests::app();
         app.dls.items = Vec::from(dls);
         // Hanya unduhan yang benar-benar berjalan yang dihitung.

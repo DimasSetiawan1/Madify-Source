@@ -33,16 +33,35 @@ fn links() -> [PathBuf; 2] {
             PathBuf::from(s)
         })
         .unwrap_or_default();
-    [desk.join("Madify.lnk"), env("APPDATA").join("Microsoft\\Windows\\Start Menu\\Programs\\Madify.lnk")]
+    [
+        desk.join("Madify.lnk"),
+        env("APPDATA").join("Microsoft\\Windows\\Start Menu\\Programs\\Madify.lnk"),
+    ]
 }
 
 /// WebView2 Runtime terpasang untuk semua pengguna atau pengguna ini.
 pub fn has_webview() -> bool {
     let id = "Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
-    [(HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\"), (HKEY_LOCAL_MACHINE, "SOFTWARE\\"), (HKEY_CURRENT_USER, "Software\\")].iter().any(|(root, pre)| {
+    [
+        (HKEY_LOCAL_MACHINE, "SOFTWARE\\WOW6432Node\\"),
+        (HKEY_LOCAL_MACHINE, "SOFTWARE\\"),
+        (HKEY_CURRENT_USER, "Software\\"),
+    ]
+    .iter()
+    .any(|(root, pre)| {
         let (mut b, mut n) = ([0u16; 64], 128u32);
         let k = HSTRING::from(format!("{pre}{id}"));
-        let r = unsafe { RegGetValueW(*root, &k, w!("pv"), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n)) };
+        let r = unsafe {
+            RegGetValueW(
+                *root,
+                &k,
+                w!("pv"),
+                RRF_RT_REG_SZ,
+                None,
+                Some(b.as_mut_ptr() as _),
+                Some(&mut n),
+            )
+        };
         let v = String::from_utf16_lossy(&b[..(n as usize / 2).saturating_sub(1).min(64)]);
         r.is_ok() && !v.is_empty() && v != "0.0.0.0"
     })
@@ -55,8 +74,22 @@ pub fn installed() -> Option<(PathBuf, String)> {
         return None;
     }
     let (mut b, mut n) = ([0u16; 64], 128u32);
-    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, KEY, w!("DisplayVersion"), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n)) };
-    let v = if r.is_ok() { String::from_utf16_lossy(&b[..(n as usize / 2).saturating_sub(1).min(64)]) } else { String::new() };
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            KEY,
+            w!("DisplayVersion"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(b.as_mut_ptr() as _),
+            Some(&mut n),
+        )
+    };
+    let v = if r.is_ok() {
+        String::from_utf16_lossy(&b[..(n as usize / 2).saturating_sub(1).min(64)])
+    } else {
+        String::new()
+    };
     Some((exe, v))
 }
 
@@ -81,10 +114,28 @@ fn link(at: &Path, exe: &Path) -> Win<()> {
 
 fn set(name: PCWSTR, v: &str) {
     let v: Vec<u16> = v.encode_utf16().chain([0]).collect();
-    let _ = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, KEY, name, REG_SZ.0, Some(v.as_ptr() as _), v.len() as u32 * 2) };
+    let _ = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            KEY,
+            name,
+            REG_SZ.0,
+            Some(v.as_ptr() as _),
+            v.len() as u32 * 2,
+        )
+    };
 }
 fn set_num(name: PCWSTR, v: u32) {
-    let _ = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, KEY, name, REG_DWORD.0, Some(&v as *const u32 as _), 4) };
+    let _ = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            KEY,
+            name,
+            REG_DWORD.0,
+            Some(&v as *const u32 as _),
+            4,
+        )
+    };
 }
 
 /// Tunggu sampai exe tidak dipakai lagi. Berkas yang belum ada dianggap bebas.
@@ -111,7 +162,12 @@ fn put(exe: &Path) -> Result<(), String> {
     r.map_err(|e| e.to_string())
 }
 
-pub fn install(desktop: bool, start: bool, lang: usize, step: impl Fn(f32)) -> Result<PathBuf, String> {
+pub fn install(
+    desktop: bool,
+    start: bool,
+    lang: usize,
+    step: impl Fn(f32),
+) -> Result<PathBuf, String> {
     let dir = home();
     let exe = dir.join("Madify.exe");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -141,14 +197,21 @@ pub fn install(desktop: bool, start: bool, lang: usize, step: impl Fn(f32)) -> R
     set(w!("DisplayIcon"), &q(&exe));
     set(w!("InstallLocation"), &dir.display().to_string());
     set(w!("UninstallString"), &format!("{} --uninstall", q(&un)));
-    set(w!("QuietUninstallString"), &format!("{} --uninstall --silent", q(&un)));
+    set(
+        w!("QuietUninstallString"),
+        &format!("{} --uninstall --silent", q(&un)),
+    );
     set_num(w!("NoModify"), 1);
     set_num(w!("NoRepair"), 1);
-    set_num(w!("EstimatedSize"), ((APP.len() + std::fs::metadata(&un).map_or(0, |m| m.len() as usize)) / 1024) as u32);
+    set_num(
+        w!("EstimatedSize"),
+        ((APP.len() + std::fs::metadata(&un).map_or(0, |m| m.len() as usize)) / 1024) as u32,
+    );
     // Bahasa yang dipilih di installer dipakai Madify saat pertama dibuka.
     let cfg = data().join("pengaturan.json");
     if !cfg.exists() {
-        let _ = std::fs::create_dir_all(data()).and_then(|_| std::fs::write(&cfg, format!("{{\"lang\":{lang}}}")));
+        let _ = std::fs::create_dir_all(data())
+            .and_then(|_| std::fs::write(&cfg, format!("{{\"lang\":{lang}}}")));
     }
     step(1.0);
     Ok(exe)
@@ -156,7 +219,11 @@ pub fn install(desktop: bool, start: bool, lang: usize, step: impl Fn(f32)) -> R
 
 /// Ganti exe yang memanggil pembaruan setelah ia tertutup. Pintasan dan data tidak disentuh.
 pub fn update(exe: &Path, step: impl Fn(f32)) -> Result<PathBuf, String> {
-    if !exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("madify.exe")) || !exe.exists() {
+    if !exe
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("madify.exe"))
+        || !exe.exists()
+    {
         return Err(exe.display().to_string());
     }
     if !free(exe, Duration::from_secs(20)) {
@@ -166,7 +233,8 @@ pub fn update(exe: &Path, step: impl Fn(f32)) -> Result<PathBuf, String> {
     put(exe)?;
     step(0.8);
     if exe == home().join("Madify.exe") {
-        let _ = std::env::current_exe().and_then(|me| std::fs::copy(me, home().join("Uninstall.exe")));
+        let _ =
+            std::env::current_exe().and_then(|me| std::fs::copy(me, home().join("Uninstall.exe")));
         set(w!("DisplayVersion"), env!("CARGO_PKG_VERSION"));
     }
     step(1.0);
@@ -206,8 +274,15 @@ pub fn uninstall(with_data: bool, step: impl Fn(f32)) -> Result<PathBuf, String>
     // Pendaftaran sebagai browser, yang dibuat Madify saat pengguna menjadikannya default.
     unsafe {
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Classes\\MadifyHTML"));
-        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!("Software\\Clients\\StartMenuInternet\\Madify"));
-        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, w!("Software\\RegisteredApplications"), w!("Madify"));
+        let _ = RegDeleteTreeW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Clients\\StartMenuInternet\\Madify"),
+        );
+        let _ = RegDeleteKeyValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\RegisteredApplications"),
+            w!("Madify"),
+        );
     }
     step(0.7);
     if with_data && data().exists() {
@@ -219,7 +294,9 @@ pub fn uninstall(with_data: bool, step: impl Fn(f32)) -> Result<PathBuf, String>
 
 /// Exe tidak bisa menghapus dirinya sendiri, jadi pencopotan berjalan dari salinan di folder sementara.
 pub fn move_to_temp() -> bool {
-    let Ok(me) = std::env::current_exe() else { return false };
+    let Ok(me) = std::env::current_exe() else {
+        return false;
+    };
     if me.parent() != Some(home().as_path()) {
         return false;
     }
@@ -228,13 +305,21 @@ pub fn move_to_temp() -> bool {
 }
 
 fn delete_later(exe: &Path) {
-    let _ = Command::new("cmd").raw_arg(format!("/c ping -n 3 127.0.0.1 >nul & del \"{}\"", exe.display())).creation_flags(HIDDEN).spawn();
+    let _ = Command::new("cmd")
+        .raw_arg(format!(
+            "/c ping -n 3 127.0.0.1 >nul & del \"{}\"",
+            exe.display()
+        ))
+        .creation_flags(HIDDEN)
+        .spawn();
 }
 
 /// Hapus salinan sementara sesaat setelah jendela ditutup.
 pub fn forget_self() {
     if let Ok(me) = std::env::current_exe() {
-        let ours = me.file_name().is_some_and(|n| n.to_string_lossy().starts_with("madify-uninstall-"));
+        let ours = me
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("madify-uninstall-"));
         if ours && me.parent() == Some(std::env::temp_dir().as_path()) {
             delete_later(&me);
         }

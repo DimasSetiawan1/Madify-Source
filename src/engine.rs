@@ -4,13 +4,13 @@ use crate::app::{key_to_cmd, post, Ev, ExtEv};
 use crate::gfx::Image;
 use crate::store::{is_blocked, BLOCKED};
 use std::cell::Cell;
-use std::path::PathBuf;
 use std::path::Path;
-use windows::Win32::System::Com::IStream;
+use std::path::PathBuf;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{Interface, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, E_POINTER, HWND, RECT};
+use windows::Win32::System::Com::IStream;
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::Threading::*;
 
@@ -32,15 +32,43 @@ fn devtools_log_line(json: &str, exception: bool) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     let line = if exception {
         let details = value.get("exceptionDetails")?;
-        let text = details.get("exception").and_then(|v| v.get("description")).and_then(serde_json::Value::as_str)
+        let text = details
+            .get("exception")
+            .and_then(|v| v.get("description"))
+            .and_then(serde_json::Value::as_str)
             .or_else(|| details.get("text").and_then(serde_json::Value::as_str))?;
-        let url = details.get("url").and_then(serde_json::Value::as_str).unwrap_or("");
-        let number = details.get("lineNumber").and_then(serde_json::Value::as_i64).map(|n| n + 1);
-        format!("Error: {}{}{}", text, if url.is_empty() { "".into() } else { format!(" — {}", url) }, number.map_or(String::new(), |n| format!(":{}", n)))
+        let url = details
+            .get("url")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let number = details
+            .get("lineNumber")
+            .and_then(serde_json::Value::as_i64)
+            .map(|n| n + 1);
+        format!(
+            "Error: {}{}{}",
+            text,
+            if url.is_empty() {
+                "".into()
+            } else {
+                format!(" — {}", url)
+            },
+            number.map_or(String::new(), |n| format!(":{}", n))
+        )
     } else {
         let call = value.get("args")?.as_array()?;
-        let kind = value.get("type").and_then(serde_json::Value::as_str).unwrap_or("log");
-        let values: Vec<&str> = call.iter().filter_map(|v| v.get("value").and_then(serde_json::Value::as_str).or_else(|| v.get("description").and_then(serde_json::Value::as_str))).collect();
+        let kind = value
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("log");
+        let values: Vec<&str> = call
+            .iter()
+            .filter_map(|v| {
+                v.get("value")
+                    .and_then(serde_json::Value::as_str)
+                    .or_else(|| v.get("description").and_then(serde_json::Value::as_str))
+            })
+            .collect();
         format!("{}: {}", kind, values.join(" "))
     };
     Some(line.chars().take(1000).collect())
@@ -68,7 +96,11 @@ fn stream_bytes(s: &IStream) -> Vec<u8> {
         let mut buf = [0u8; 8192];
         loop {
             let mut got = 0u32;
-            let _ = s.Read(buf.as_mut_ptr() as *mut core::ffi::c_void, buf.len() as u32, Some(&mut got));
+            let _ = s.Read(
+                buf.as_mut_ptr() as *mut core::ffi::c_void,
+                buf.len() as u32,
+                Some(&mut got),
+            );
             if got == 0 || out.len() > 2_000_000 {
                 break;
             }
@@ -82,7 +114,9 @@ fn stream_bytes(s: &IStream) -> Vec<u8> {
 /// Berkas hanya disentuh bila pilihannya memang berubah dan mesin lama sudah benar-benar berhenti.
 fn write_dns(root: &Path, url: &str) -> bool {
     let file = root.join("Local State");
-    let old: Option<serde_json::Value> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let old: Option<serde_json::Value> = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
     if old.is_none() && url.is_empty() {
         return true;
     }
@@ -99,12 +133,18 @@ fn write_dns(root: &Path, url: &str) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(40));
     }
     // Baca ulang: mesin yang baru berhenti bisa saja menulis keadaan terakhirnya.
-    let mut v: serde_json::Value =
-        std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| serde_json::json!({}));
-    let Some(o) = v.as_object_mut() else { return false };
+    let mut v: serde_json::Value = std::fs::read(&file)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    let Some(o) = v.as_object_mut() else {
+        return false;
+    };
     o.insert("dns_over_https".into(), want);
     let tmp = root.join("Local State.madify");
-    std::fs::create_dir_all(root).is_ok() && std::fs::write(&tmp, v.to_string()).is_ok() && std::fs::rename(&tmp, &file).is_ok()
+    std::fs::create_dir_all(root).is_ok()
+        && std::fs::write(&tmp, v.to_string()).is_ok()
+        && std::fs::rename(&tmp, &file).is_ok()
 }
 
 /// Alamat DoH yang dipakai mesin yang sedang menyala.
@@ -116,19 +156,30 @@ pub fn dns_active() -> String {
 /// (misalnya berubah menjadi unduhan) atau situsnya mengirim halaman galatnya sendiri.
 pub fn why_failed(code: i32) -> Option<(&'static str, &'static str)> {
     match COREWEBVIEW2_WEB_ERROR_STATUS(code) {
-        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => Some(("Alamat ini tidak ditemukan", "Periksa ejaannya, koneksi internet, atau pilihan DNS")),
-        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => Some(("Situs ini terlalu lama menjawab", "Coba lagi sebentar lagi")),
+        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => Some((
+            "Alamat ini tidak ditemukan",
+            "Periksa ejaannya, koneksi internet, atau pilihan DNS",
+        )),
+        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => {
+            Some(("Situs ini terlalu lama menjawab", "Coba lagi sebentar lagi"))
+        }
         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
         | COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
-        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => Some(("Koneksi ke situs ini tidak aman", "Sertifikatnya bermasalah, jadi Madify tidak membukanya")),
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => Some((
+            "Koneksi ke situs ini tidak aman",
+            "Sertifikatnya bermasalah, jadi Madify tidak membukanya",
+        )),
         COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
         | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET
         | COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED
         | COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT
         | COREWEBVIEW2_WEB_ERROR_STATUS_REDIRECT_FAILED
-        | COREWEBVIEW2_WEB_ERROR_STATUS_UNEXPECTED_ERROR => Some(("Situs ini tidak bisa dihubungi", "Periksa koneksi internet, lalu coba lagi")),
+        | COREWEBVIEW2_WEB_ERROR_STATUS_UNEXPECTED_ERROR => Some((
+            "Situs ini tidak bisa dihubungi",
+            "Periksa koneksi internet, lalu coba lagi",
+        )),
         _ => None,
     }
 }
@@ -141,7 +192,8 @@ pub fn create_env(dir: &Path, dns: &str) -> Res<()> {
     unsafe {
         // Cache disk dibatasi 100 MB; tab dari situs yang sama berbagi satu proses.
         let mut args = "--disk-cache-size=104857600 --process-per-site \
-                        --disable-features=msWebOOUI,msPdfOOUI".to_string();
+                        --disable-features=msWebOOUI,msPdfOOUI"
+            .to_string();
         if let Ok(extra) = std::env::var("MADIFY_ARGS") {
             args = extra; // untuk membandingkan setelan mesin
         }
@@ -155,7 +207,9 @@ pub fn create_env(dir: &Path, dns: &str) -> Res<()> {
             &HSTRING::from(dir.join("mesin").as_path()),
             &opts,
             &CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(|hr, env| {
-                post(Ev::EnvReady(hr.and_then(|_| env.ok_or_else(|| E_POINTER.into()))));
+                post(Ev::EnvReady(
+                    hr.and_then(|_| env.ok_or_else(|| E_POINTER.into())),
+                ));
                 Ok(())
             })),
         )
@@ -164,7 +218,10 @@ pub fn create_env(dir: &Path, dns: &str) -> Res<()> {
 
 pub fn create_view(env: &Env, hwnd: HWND, id: u64, private: bool) -> Res<()> {
     let done = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |hr, c| {
-        post(Ev::ViewReady(id, hr.and_then(|_| c.ok_or_else(|| E_POINTER.into()))));
+        post(Ev::ViewReady(
+            id,
+            hr.and_then(|_| c.ok_or_else(|| E_POINTER.into())),
+        ));
         Ok(())
     }));
     unsafe {
@@ -192,7 +249,11 @@ impl Drop for View {
 impl View {
     pub fn new(ctl: ICoreWebView2Controller, env: &Env, id: u64) -> Res<Self> {
         let web = unsafe { ctl.CoreWebView2()? };
-        let v = Self { ctl, web, suspended: false };
+        let v = Self {
+            ctl,
+            web,
+            suspended: false,
+        };
         v.hook(env, id)?;
         let _ = v.identity();
         v.scheme();
@@ -217,7 +278,11 @@ impl View {
             web.add_SourceChanged(
                 &SourceChangedEventHandler::create(Box::new(move |w, a| {
                     if let (Some(w), Some(a)) = (w, a) {
-                        post(Ev::Source(id, read(|p| w.Source(p)), flag(|p| a.IsNewDocument(p))));
+                        post(Ev::Source(
+                            id,
+                            read(|p| w.Source(p)),
+                            flag(|p| a.IsNewDocument(p)),
+                        ));
                     }
                     Ok(())
                 })),
@@ -245,7 +310,11 @@ impl View {
             web.add_HistoryChanged(
                 &HistoryChangedEventHandler::create(Box::new(move |w, _| {
                     if let Some(w) = w {
-                        post(Ev::Nav(id, flag(|p| w.CanGoBack(p)), flag(|p| w.CanGoForward(p))));
+                        post(Ev::Nav(
+                            id,
+                            flag(|p| w.CanGoBack(p)),
+                            flag(|p| w.CanGoForward(p)),
+                        ));
                     }
                     Ok(())
                 })),
@@ -263,24 +332,28 @@ impl View {
                 ("Runtime.exceptionThrown", true),
             ] {
                 let receiver = web.GetDevToolsProtocolEventReceiver(&HSTRING::from(name))?;
-                let handler = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
-                    if let Some(args) = args {
-                        let mut json = PWSTR::null();
-                        if args.ParameterObjectAsJson(&mut json).is_ok() {
-                            let payload = take_pwstr(json);
-                            if let Some(line) = devtools_log_line(&payload, exception) {
-                                post(Ev::Log(id, line));
+                let handler =
+                    DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                        if let Some(args) = args {
+                            let mut json = PWSTR::null();
+                            if args.ParameterObjectAsJson(&mut json).is_ok() {
+                                let payload = take_pwstr(json);
+                                if let Some(line) = devtools_log_line(&payload, exception) {
+                                    post(Ev::Log(id, line));
+                                }
                             }
                         }
-                    }
-                    Ok(())
-                }));
+                        Ok(())
+                    }));
                 receiver.add_DevToolsProtocolEventReceived(&handler, t)?;
             }
             web.add_ContainsFullScreenElementChanged(
                 &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |w, _| {
                     if let Some(w) = w {
-                        post(Ev::PageFullscreen(id, flag(|p| w.ContainsFullScreenElement(p))));
+                        post(Ev::PageFullscreen(
+                            id,
+                            flag(|p| w.ContainsFullScreenElement(p)),
+                        ));
                     }
                     Ok(())
                 })),
@@ -341,7 +414,9 @@ impl View {
                             if let Some(d) = file.parent() {
                                 let _ = std::fs::create_dir_all(d);
                             }
-                            let _ = a.SetResultFilePath(&HSTRING::from(file.to_string_lossy().into_owned()));
+                            let _ = a.SetResultFilePath(&HSTRING::from(
+                                file.to_string_lossy().into_owned(),
+                            ));
                             a.SetHandled(true)?;
                             post(Ev::CrxDownload(id.to_string()));
                             return Ok(());
@@ -382,7 +457,9 @@ impl View {
             if let Ok(w15) = web.cast::<ICoreWebView2_15>() {
                 w15.add_FaviconChanged(
                     &FaviconChangedEventHandler::create(Box::new(move |w, _| {
-                        let Some(w) = w.and_then(|w| w.cast::<ICoreWebView2_15>().ok()) else { return Ok(()) };
+                        let Some(w) = w.and_then(|w| w.cast::<ICoreWebView2_15>().ok()) else {
+                            return Ok(());
+                        };
                         w.GetFavicon(
                             COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
                             &GetFaviconCompletedHandler::create(Box::new(move |_, s| {
@@ -401,7 +478,10 @@ impl View {
             // Filter per domain dicocokkan di proses mesin, jadi permintaan biasa tidak melambat.
             for d in BLOCKED {
                 for p in [format!("*://{d}/*"), format!("*://*.{d}/*")] {
-                    web.AddWebResourceRequestedFilter(&HSTRING::from(p), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
+                    web.AddWebResourceRequestedFilter(
+                        &HSTRING::from(p),
+                        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                    )?;
                 }
             }
             let env = env.clone();
@@ -467,16 +547,27 @@ impl View {
                     { "brand": "Not_A Brand", "version": other },
                 ])
             };
-            let fix = BRANDS_JS.replace("$FULL", chrome_full).replace("$MAJOR", major);
-            let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
-            self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(fix), &done)?;
+            let fix = BRANDS_JS
+                .replace("$FULL", chrome_full)
+                .replace("$MAJOR", major);
+            let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+                |_, _| Ok(()),
+            ));
+            self.web
+                .AddScriptToExecuteOnDocumentCreated(&HSTRING::from(fix), &done)?;
             // Chrome Web Store: buang rayuan "pindah ke Chrome" supaya alur Madify yang tampil.
-            let d3 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
-            self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(STOREFIX), &d3)?;
+            let d3 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+                |_, _| Ok(()),
+            ));
+            self.web
+                .AddScriptToExecuteOnDocumentCreated(&HSTRING::from(STOREFIX), &d3)?;
             // Pembersih iklan untuk YouTube dan Spotify, bagian dari pemblokir iklan.
             if ADBLOCK.get() {
-                let d2 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
-                self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(ADCLEAN), &d2)?;
+                let d2 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
+                    |_, _| Ok(()),
+                ));
+                self.web
+                    .AddScriptToExecuteOnDocumentCreated(&HSTRING::from(ADCLEAN), &d2)?;
             }
             let meta = serde_json::json!({
                 "userAgent": ua,
@@ -491,20 +582,37 @@ impl View {
                     "mobile": false,
                 },
             });
-            self.web.CallDevToolsProtocolMethod(windows::core::w!("Emulation.setUserAgentOverride"), &HSTRING::from(meta.to_string()), None)
+            self.web.CallDevToolsProtocolMethod(
+                windows::core::w!("Emulation.setUserAgentOverride"),
+                &HSTRING::from(meta.to_string()),
+                None,
+            )
         }
     }
     /// Situs yang mendukung mode gelap ikut tema Madify.
     pub fn scheme(&self) {
-        let v = if LOOK.get().0 { COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK } else { COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT };
-        if let Ok(p) = self.web.cast::<ICoreWebView2_13>().and_then(|w| unsafe { w.Profile() }) {
+        let v = if LOOK.get().0 {
+            COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+        } else {
+            COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
+        };
+        if let Ok(p) = self
+            .web
+            .cast::<ICoreWebView2_13>()
+            .and_then(|w| unsafe { w.Profile() })
+        {
             let _ = unsafe { p.SetPreferredColorScheme(v) };
         }
     }
     /// Warna di balik halaman yang belum tergambar.
     pub fn paper(&self, rgb: u32) {
         if let Ok(c) = self.ctl.cast::<ICoreWebView2Controller2>() {
-            let v = COREWEBVIEW2_COLOR { A: 255, R: (rgb >> 16) as u8, G: (rgb >> 8) as u8, B: rgb as u8 };
+            let v = COREWEBVIEW2_COLOR {
+                A: 255,
+                R: (rgb >> 16) as u8,
+                G: (rgb >> 8) as u8,
+                B: rgb as u8,
+            };
             let _ = unsafe { c.SetDefaultBackgroundColor(v) };
         }
     }
@@ -527,7 +635,11 @@ impl View {
         let _ = unsafe { self.web.Stop() };
     }
     pub fn runtime(&self, enabled: bool) {
-        let method = if enabled { "Runtime.enable" } else { "Runtime.disable" };
+        let method = if enabled {
+            "Runtime.enable"
+        } else {
+            "Runtime.disable"
+        };
         let _ = unsafe {
             self.web.CallDevToolsProtocolMethod(
                 &HSTRING::from(method),
@@ -543,7 +655,10 @@ impl View {
         let _ = unsafe { self.ctl.NotifyParentWindowPositionChanged() };
     }
     pub fn focus(&self) {
-        let _ = unsafe { self.ctl.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
+        let _ = unsafe {
+            self.ctl
+                .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+        };
     }
     pub fn show(&mut self, on: bool) {
         unsafe {
@@ -584,8 +699,15 @@ impl View {
     }
     pub fn clear_data(&self) {
         unsafe {
-            if let Ok(p) = self.web.cast::<ICoreWebView2_13>().and_then(|w| w.Profile()).and_then(|p| p.cast::<ICoreWebView2Profile2>()) {
-                let _ = p.ClearBrowsingDataAll(&ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(()))));
+            if let Ok(p) = self
+                .web
+                .cast::<ICoreWebView2_13>()
+                .and_then(|w| w.Profile())
+                .and_then(|p| p.cast::<ICoreWebView2Profile2>())
+            {
+                let _ = p.ClearBrowsingDataAll(&ClearBrowsingDataCompletedHandler::create(
+                    Box::new(|_| Ok(())),
+                ));
             }
         }
     }
@@ -597,54 +719,77 @@ impl View {
     /// Samakan ekstensi yang dimuat mesin dengan daftar (id, folder, nyala, dihapus).
     /// Ekstensi yang tidak ada di daftar tidak disentuh: itu bawaan mesin.
     pub fn sync_exts(&self, want: Vec<(String, PathBuf, bool, bool)>) {
-        let Ok(p) = self.web.cast::<ICoreWebView2_13>().and_then(|w| unsafe { w.Profile() }).and_then(|p| p.cast::<ICoreWebView2Profile7>()) else {
+        let Ok(p) = self
+            .web
+            .cast::<ICoreWebView2_13>()
+            .and_then(|w| unsafe { w.Profile() })
+            .and_then(|p| p.cast::<ICoreWebView2Profile7>())
+        else {
             return;
         };
         let q = p.clone();
-        let done = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |hr, list| {
-            hr?;
-            let Some(list) = list else { return Ok(()) };
-            let mut n = 0;
-            unsafe { list.Count(&mut n)? };
-            let have: Vec<_> = (0..n).filter_map(|i| unsafe { list.GetValueAtIndex(i) }.ok()).map(|e| (read(|p| unsafe { e.Id(p) }), e)).collect();
-            for (id, dir, on, gone) in want {
-                let old = have.iter().find(|h| h.0 == id).map(|h| h.1.clone());
-                match (old, gone) {
-                    (Some(e), true) => {
-                        let done = BrowserExtensionRemoveCompletedHandler::create(Box::new(move |hr| {
-                            if hr.is_ok() {
-                                post(Ev::Ext(ExtEv::Gone(id)));
-                            }
-                            Ok(())
-                        }));
-                        let _ = unsafe { e.Remove(&done) };
-                    }
-                    (None, true) => post(Ev::Ext(ExtEv::Gone(id))),
-                    (Some(e), false) => {
-                        if flag(|p| unsafe { e.IsEnabled(p) }) != on {
-                            let _ = unsafe { e.Enable(on, &BrowserExtensionEnableCompletedHandler::create(Box::new(|_| Ok(())))) };
+        let done = ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(
+            move |hr, list| {
+                hr?;
+                let Some(list) = list else { return Ok(()) };
+                let mut n = 0;
+                unsafe { list.Count(&mut n)? };
+                let have: Vec<_> = (0..n)
+                    .filter_map(|i| unsafe { list.GetValueAtIndex(i) }.ok())
+                    .map(|e| (read(|p| unsafe { e.Id(p) }), e))
+                    .collect();
+                for (id, dir, on, gone) in want {
+                    let old = have.iter().find(|h| h.0 == id).map(|h| h.1.clone());
+                    match (old, gone) {
+                        (Some(e), true) => {
+                            let done = BrowserExtensionRemoveCompletedHandler::create(Box::new(
+                                move |hr| {
+                                    if hr.is_ok() {
+                                        post(Ev::Ext(ExtEv::Gone(id)));
+                                    }
+                                    Ok(())
+                                },
+                            ));
+                            let _ = unsafe { e.Remove(&done) };
                         }
-                    }
-                    (None, false) => {
-                        let key = id.clone();
-                        let done = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |hr, e| {
-                            let r = hr.and_then(|_| e.ok_or_else(|| E_POINTER.into())).map(|e| {
+                        (None, true) => post(Ev::Ext(ExtEv::Gone(id))),
+                        (Some(e), false) => {
+                            if flag(|p| unsafe { e.IsEnabled(p) }) != on {
+                                let _ = unsafe {
+                                    e.Enable(
+                                        on,
+                                        &BrowserExtensionEnableCompletedHandler::create(Box::new(
+                                            |_| Ok(()),
+                                        )),
+                                    )
+                                };
+                            }
+                        }
+                        (None, false) => {
+                            let key = id.clone();
+                            let done = ProfileAddBrowserExtensionCompletedHandler::create(
+                                Box::new(move |hr, e| {
+                                    let r = hr.and_then(|_| e.ok_or_else(|| E_POINTER.into())).map(|e| {
                                 if !on {
                                     let _ = unsafe { e.Enable(false, &BrowserExtensionEnableCompletedHandler::create(Box::new(|_| Ok(())))) };
                                 }
                                 on
                             });
-                            post(Ev::Ext(ExtEv::Added(id, r)));
-                            Ok(())
-                        }));
-                        if let Err(e) = unsafe { q.AddBrowserExtension(&HSTRING::from(dir.as_path()), &done) } {
-                            post(Ev::Ext(ExtEv::Added(key, Err(e))));
+                                    post(Ev::Ext(ExtEv::Added(id, r)));
+                                    Ok(())
+                                }),
+                            );
+                            if let Err(e) = unsafe {
+                                q.AddBrowserExtension(&HSTRING::from(dir.as_path()), &done)
+                            } {
+                                post(Ev::Ext(ExtEv::Added(key, Err(e))));
+                            }
                         }
                     }
                 }
-            }
-            Ok(())
-        }));
+                Ok(())
+            },
+        ));
         let _ = unsafe { p.GetBrowserExtensions(&done) };
     }
     /// Ukur isi halaman ekstensi setelah `wait` milidetik.
@@ -654,7 +799,8 @@ impl View {
              r([Math.ceil(Math.max(b.offsetWidth,b.scrollWidth)+n(s.marginLeft)+n(s.marginRight)),\
              Math.ceil(Math.max(b.offsetHeight,b.scrollHeight)+n(s.marginTop)+n(s.marginBottom))])}},{wait}))"
         );
-        let ask = serde_json::json!({ "expression": js, "awaitPromise": true, "returnByValue": true });
+        let ask =
+            serde_json::json!({ "expression": js, "awaitPromise": true, "returnByValue": true });
         let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, r| {
             let v: serde_json::Value = serde_json::from_str(&r).unwrap_or_default();
             let v = &v["result"]["value"];
@@ -663,24 +809,47 @@ impl View {
             }
             Ok(())
         }));
-        let _ = unsafe { self.web.CallDevToolsProtocolMethod(windows::core::w!("Runtime.evaluate"), &HSTRING::from(ask.to_string()), &done) };
+        let _ = unsafe {
+            self.web.CallDevToolsProtocolMethod(
+                windows::core::w!("Runtime.evaluate"),
+                &HSTRING::from(ask.to_string()),
+                &done,
+            )
+        };
     }
     /// Pindahkan video di halaman ke jendela kecil yang selalu di atas, atau kembalikan.
     pub fn pip(&self, id: u64) {
         let ask = serde_json::json!({ "expression": PIP_JS, "userGesture": true, "awaitPromise": true, "returnByValue": true });
         let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, r| {
             let v: serde_json::Value = serde_json::from_str(&r).unwrap_or_default();
-            post(Ev::Pip(id, v["result"]["value"].as_str() == Some("on"), v["result"]["value"].as_str() == Some("off")));
+            post(Ev::Pip(
+                id,
+                v["result"]["value"].as_str() == Some("on"),
+                v["result"]["value"].as_str() == Some("off"),
+            ));
             Ok(())
         }));
-        let _ = unsafe { self.web.CallDevToolsProtocolMethod(windows::core::w!("Runtime.evaluate"), &HSTRING::from(ask.to_string()), &done) };
+        let _ = unsafe {
+            self.web.CallDevToolsProtocolMethod(
+                windows::core::w!("Runtime.evaluate"),
+                &HSTRING::from(ask.to_string()),
+                &done,
+            )
+        };
     }
     /// Mode Baca: menyederhanakan halaman jadi kolom artikel yang bersih, atau mengembalikannya.
     pub fn reader(&self, dark: bool) {
         let js = READER_JS.replace("__DARK__", if dark { "1" } else { "0" });
-        let ask = serde_json::json!({ "expression": js, "userGesture": true, "returnByValue": true });
+        let ask =
+            serde_json::json!({ "expression": js, "userGesture": true, "returnByValue": true });
         let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
-        let _ = unsafe { self.web.CallDevToolsProtocolMethod(windows::core::w!("Runtime.evaluate"), &HSTRING::from(ask.to_string()), &done) };
+        let _ = unsafe {
+            self.web.CallDevToolsProtocolMethod(
+                windows::core::w!("Runtime.evaluate"),
+                &HSTRING::from(ask.to_string()),
+                &done,
+            )
+        };
     }
     pub fn zoom_now(&self) -> f64 {
         let mut z = 1.0;
@@ -691,7 +860,11 @@ impl View {
         unsafe {
             let mut z = 1.0;
             let _ = self.ctl.ZoomFactor(&mut z);
-            let z = if step == 0.0 { 1.0 } else { (z + step).clamp(0.3, 4.0) };
+            let z = if step == 0.0 {
+                1.0
+            } else {
+                (z + step).clamp(0.3, 4.0)
+            };
             let _ = self.ctl.SetZoomFactor(z);
         }
     }
@@ -797,7 +970,8 @@ new MutationObserver(()=>{if(!q){q=true;requestAnimationFrame(run)}}).observe(do
 /// Nomor versi Windows seperti yang dilaporkan browser Chromium.
 fn platform_version() -> &'static str {
     let mut v = windows::Win32::System::SystemInformation::OSVERSIONINFOW {
-        dwOSVersionInfoSize: size_of::<windows::Win32::System::SystemInformation::OSVERSIONINFOW>() as u32,
+        dwOSVersionInfoSize: size_of::<windows::Win32::System::SystemInformation::OSVERSIONINFOW>()
+            as u32,
         ..Default::default()
     };
     let _ = unsafe { windows::Wdk::System::SystemServices::RtlGetVersion(&mut v) };
@@ -827,7 +1001,10 @@ pub struct DlRead {
 /// Keadaan unduhan saat ini, langsung dari mesin.
 pub fn dl_read(op: &ICoreWebView2DownloadOperation) -> DlRead {
     let (mut got, mut total) = (0, 0);
-    let (mut st, mut why) = (COREWEBVIEW2_DOWNLOAD_STATE::default(), COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default());
+    let (mut st, mut why) = (
+        COREWEBVIEW2_DOWNLOAD_STATE::default(),
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default(),
+    );
     unsafe {
         let _ = op.BytesReceived(&mut got);
         let _ = op.TotalBytesToReceive(&mut total);
@@ -839,25 +1016,39 @@ pub fn dl_read(op: &ICoreWebView2DownloadOperation) -> DlRead {
         COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED => Some(DlEnd::Done),
         _ => Some(match why {
             COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED => DlEnd::Paused,
-            COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN => DlEnd::Stopped("Dibatalkan"),
+            COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED
+            | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_SHUTDOWN => DlEnd::Stopped("Dibatalkan"),
             COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_MALICIOUS
             | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_BLOCKED_BY_POLICY
-            | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED => DlEnd::Stopped(DL_HELD),
-            COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE => DlEnd::Stopped("Ruang disk tidak cukup"),
+            | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_SECURITY_CHECK_FAILED => {
+                DlEnd::Stopped(DL_HELD)
+            }
+            COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_FILE_NO_SPACE => {
+                DlEnd::Stopped("Ruang disk tidak cukup")
+            }
             COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_FAILED
             | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_TIMEOUT
             | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_DISCONNECTED
             | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_NETWORK_SERVER_DOWN
-            | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH => DlEnd::Stopped("Koneksi terputus"),
+            | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_CONTENT_LENGTH_MISMATCH => {
+                DlEnd::Stopped("Koneksi terputus")
+            }
             COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FAILED
             | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_BAD_CONTENT
             | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_FORBIDDEN
             | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_UNAUTHORIZED
-            | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_UNEXPECTED_RESPONSE => DlEnd::Stopped("Server menolak unduhan ini"),
+            | COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_SERVER_UNEXPECTED_RESPONSE => {
+                DlEnd::Stopped("Server menolak unduhan ini")
+            }
             _ => DlEnd::Stopped("Berkas gagal ditulis"),
         }),
     };
-    DlRead { path: read(|p| unsafe { op.ResultFilePath(p) }).into(), got, total, end }
+    DlRead {
+        path: read(|p| unsafe { op.ResultFilePath(p) }).into(),
+        got,
+        total,
+        end,
+    }
 }
 
 pub fn dl_url(op: &ICoreWebView2DownloadOperation) -> String {
@@ -871,7 +1062,9 @@ pub fn dl_can_resume(op: &ICoreWebView2DownloadOperation) -> bool {
 /// Versi WebView2 yang terpasang.
 pub fn version() -> &'static str {
     static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    V.get_or_init(|| read(|p| unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), p) }))
+    V.get_or_init(|| {
+        read(|p| unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), p) })
+    })
 }
 
 fn chrome_version(runtime: &str) -> (&str, &str) {
@@ -895,7 +1088,10 @@ fn private_bytes(pid: u32) -> Option<u64> {
 
 /// Nama proses dan memori privatnya (angka yang sama dengan kolom Memory di Task Manager).
 pub fn memory_report(env: Option<&Env>) -> Vec<(String, u64)> {
-    let mut out = vec![("Aplikasi Madify (Rust)".to_string(), private_bytes(std::process::id()).unwrap_or(0))];
+    let mut out = vec![(
+        "Aplikasi Madify (Rust)".to_string(),
+        private_bytes(std::process::id()).unwrap_or(0),
+    )];
     let Some(list) = env
         .and_then(|e| e.cast::<ICoreWebView2Environment8>().ok())
         .and_then(|e| unsafe { e.GetProcessInfos().ok() })
@@ -905,7 +1101,9 @@ pub fn memory_report(env: Option<&Env>) -> Vec<(String, u64)> {
     let mut n = 0;
     let _ = unsafe { list.Count(&mut n) };
     for i in 0..n {
-        let Ok(p) = (unsafe { list.GetValueAtIndex(i) }) else { continue };
+        let Ok(p) = (unsafe { list.GetValueAtIndex(i) }) else {
+            continue;
+        };
         let (mut pid, mut kind) = (0, COREWEBVIEW2_PROCESS_KIND::default());
         let _ = unsafe { p.ProcessId(&mut pid) };
         let _ = unsafe { p.Kind(&mut kind) };
@@ -951,16 +1149,28 @@ mod tests {
     /// C8: STOREFIX harus mengenali tombol "Add to Chrome" versi Indonesia juga.
     #[test]
     fn storefix_mengenali_teks_indonesia() {
-        for bad in ["tambah ke chrome", "beralih ke chrome", "unduh chrome", "pasang chrome",
-            "tersedia di chrome", "dapatkan chrome"] {
+        for bad in [
+            "tambah ke chrome",
+            "beralih ke chrome",
+            "unduh chrome",
+            "pasang chrome",
+            "tersedia di chrome",
+            "dapatkan chrome",
+        ] {
             assert!(STOREFIX.contains(bad), "STOREFIX tidak memuat {bad:?}");
         }
-
     }
 
     #[test]
     fn devtools_logs_parse_console_and_exception() {
-        assert_eq!(devtools_log_line(r#"{"type":"warn","args":[{"value":"careful"},{"description":"object"}]}"#, false).as_deref(), Some("warn: careful object"));
+        assert_eq!(
+            devtools_log_line(
+                r#"{"type":"warn","args":[{"value":"careful"},{"description":"object"}]}"#,
+                false
+            )
+            .as_deref(),
+            Some("warn: careful object")
+        );
         assert_eq!(devtools_log_line(r#"{"exceptionDetails":{"text":"Uncaught","url":"https://example.test/a.js","lineNumber":4}}"#, true).as_deref(), Some("Error: Uncaught — https://example.test/a.js:5"));
         assert!(devtools_log_line("not json", false).is_none());
     }
