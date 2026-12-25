@@ -115,5 +115,4 @@ pub fn fetch(n: &News, dir: &Path) -> Result<PathBuf, String> {
 }
 
 #[cfg(test)]
-#[path = "update_test.rs"]
 mod tests;
