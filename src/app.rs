@@ -10,6 +10,7 @@ use crate::lang::{self, tr, trf};
 use crate::update;
 use crate::scene;
 use crate::store::{self, *};
+use crate::gfx_tokens::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -418,27 +419,51 @@ fn keep_wallpaper(minimized: bool, intro_showing: bool, page: Page) -> bool {
 }
 
 #[derive(Clone, Copy)]
-struct Colors { bar: u32, field: u32, text: u32, dim: u32, hover: u32, page: u32 }
+struct Colors {
+    /// Bilah tab di luar bingkai konten.
+    bar: u32,
+    /// Bingkai konten: toolbar, halaman internal, dan latar tab aktif.
+    content: u32,
+    field: u32,
+    text: u32,
+    dim: u32,
+    hover: u32,
+    page: u32,
+    line: u32,
+    press: u32,
+    faint: u32,
+    private: u32,
+}
 
-/// Warna bar, kartu, dan latar untuk satu tema: dasar netral yang dicampur warna khas temanya.
-/// Mode terang sengaja abu-abu lembut, bukan putih, supaya tidak menyilaukan.
-fn colors(theme: usize, dark: bool) -> Colors {
-    let tint = ui::THEMES[theme.min(ui::THEMES.len() - 1)].3;
-    let m = |base: u32, t: f32| ui::lerp(base, tint, t);
-    if dark {
-        Colors { bar: m(0x141318, 0.08), field: m(0x232228, 0.13), text: 0xf5f3f8, dim: m(0xa9a6af, 0.12), hover: m(0x323138, 0.22), page: m(0x0f0e12, 0.045) }
-    } else {
-        Colors { bar: m(0xd3d1d7, 0.10), field: m(0xecebee, 0.05), text: 0x231f2a, dim: m(0x5a5661, 0.12), hover: m(0xc3c1c9, 0.18), page: m(0xdddbe0, 0.07) }
+/// Warna antarmuka untuk satu mode. Semua nilai berasal dari token di `ui_tokens.rs`,
+/// sehingga warna aksen (dari tema) tetap dipakai untuk sorotan dan pilihan.
+fn colors(_theme: usize, dark: bool) -> Colors {
+    let p = if dark { crate::gfx_tokens::DARK } else { crate::gfx_tokens::LIGHT };
+    Colors {
+        bar: p.frame,
+        content: p.content,
+        field: p.field,
+        text: p.text,
+        dim: p.dim,
+        hover: p.hover,
+        page: p.page,
+        line: p.line,
+        press: p.press,
+        faint: p.faint,
+        private: p.private,
     }
 }
 /// Tinggi kartu pemberitahuan di bawah toolbar.
 const NOTICE: i32 = 66;
 
-struct Fonts { ui: Font, semi: Font, title: Font, hello: Font, big: Font, bold: Font, small: Font, icon: Font, clock: Font, head: Font, tiny: Font }
+struct Fonts { ui: Font, semi: Font, title: Font, hello: Font, big: Font, bold: Font, small: Font, icon: Font, clock: Font, head: Font, tiny: Font, tab: TextGp }
 
 impl Fonts {
     fn new(d: i32) -> Self {
         let s = |v: i32| v * d / 96;
+        // Tab aktif digambar dengan GDI+ supaya latar dan teksnya ikut bentuk lengkung.
+        let semibold = w!("Segoe UI Semibold");
+        let bold = TextGp::exists(semibold);
         Self {
             ui: Font::new(s(13), 400, false),
             semi: Font::new(s(13), 400, false),
@@ -451,6 +476,7 @@ impl Fonts {
             clock: Font::new(s(96), 300, false),
             tiny: Font::new(s(10), 400, true),
             head: Font::new(s(26), 350, false),
+            tab: TextGp::new(if bold { semibold } else { w!("Segoe UI") }, s(13) as f32, !bold),
         }
     }
 }
@@ -485,6 +511,8 @@ pub struct App {
     dpi: i32,
     fonts: Fonts,
     pub dark: bool,
+    /// Warna aksen aktif (0xRRGGBB), diperbarui dari tema di `apply_mode`.
+    accent: u32,
     edit_brush: HBRUSH,
     hits: Vec<(RECT, Hit)>,
     hover: Option<Hit>,
@@ -518,6 +546,10 @@ pub struct App {
     mem: Vec<(String, u64)>,
     minute: u16,
     content: RECT,
+    /// Area isi halaman di dalam bingkai konten (tanpa garis tepi dan napas `GAP`).
+    panel: RECT,
+    /// Area halaman web (WebView2) di dalam bingkai konten.
+    web: RECT,
     menu: HWND,
     pop: Option<ui::Pop>,
     pop_closed: Option<(u8, Instant)>,
@@ -680,6 +712,7 @@ impl App {
             dpi: dpi as i32,
             fonts: Fonts::new(dpi as i32),
             dark: true,
+            accent: ui::accent_of(true, 0),
             edit_brush: HBRUSH::default(),
             hits: vec![],
             hover: None,
@@ -707,6 +740,8 @@ impl App {
             mem: vec![],
             minute: 99,
             content: RECT::default(),
+            panel: RECT::default(),
+            web: RECT::default(),
             menu,
             pop: None,
             pop_closed: None,
@@ -785,6 +820,7 @@ impl App {
             2 => false,
             _ => crate::system_dark(),
         };
+        self.accent = ui::accent_of(self.dark, self.set.accent);
         unsafe {
             let brush = CreateSolidBrush(cr(self.col().field));
             let old = std::mem::replace(&mut self.edit_brush, brush);
@@ -815,7 +851,7 @@ impl App {
     /// 2 = tombol perbesar, 3 = tombol lain.
     pub fn strip_at(&self, x: i32, y: i32) -> u8 {
         // Di layar penuh jendela tidak digeser atau diubah ukurannya; semua klik milik aplikasi.
-        if self.full() || y >= self.s(if self.set.side_tabs { 48 } else { 40 }) {
+        if self.full() || y >= self.s(TAB_H) {
             return 0;
         }
         match self.find(x, y) {
@@ -855,14 +891,11 @@ impl App {
         if self.bar_hidden() {
             0
         } else {
-            self.s(88) - self.lift() + if self.set.bookmark_bar && !self.marks.is_empty() { self.s(32) } else { 0 } + if self.update.news.is_some() { self.s(NOTICE) } else { 0 }
+            // Bilah tab, lalu bingkai konten: garis tepi, toolbar, garis tepi, bar bookmark.
+            self.s(TAB_H + EDGE * 2 + TOOL_H + EDGE) + if self.set.bookmark_bar && !self.marks.is_empty() { self.s(BOOK_H) } else { 0 } + if self.update.news.is_some() { self.s(NOTICE) } else { 0 }
         }
     }
 
-    /// Dengan tab vertikal, toolbar naik mengisi tempat bar tab.
-    fn lift(&self) -> i32 {
-        if self.set.side_tabs { self.s(40) } else { 0 }
-    }
     /// Lebar bar tab samping. Di jendela sempit hanya ikonnya.
     fn side_w(&self, w: i32) -> i32 {
         match self.set.side_tabs && !self.bar_hidden() {
@@ -2179,16 +2212,30 @@ impl App {
         let top = self.chrome_h();
         let side = self.side_w(r.right);
         let content = rect(side, top, r.right - side, (r.bottom - top).max(0));
-        let resized = content != self.content && !self.minimized;
+        // Area WebView2: di dalam bingkai konten (`frame_box`), di bawah toolbar dan bar bookmark,
+        // lalu diberi napas `GAP` dari garis tepi kiri, kanan, dan bawah bingkai. Sisi atasnya
+        // mulai persis di bawah chrome (`chrome_h`) supaya toolbar tidak tertutup WebView2 —
+        // chrome digambar di atas bitmap yang hanya setinggi `chrome_h`.
+        let f = self.frame_box(r.right, r.bottom);
+        let inset = self.s(EDGE + GAP);
+        let web_area = RECT {
+            left: f.left + inset,
+            top: (top + self.s(GAP)).max(f.top + inset),
+            right: f.right - inset,
+            bottom: f.bottom - inset,
+        };
+        let resized = web_area != self.web || content != self.content && !self.minimized;
         if resized {
             self.content = content;
+            self.panel = web_area;
+            self.web = web_area;
         }
         let (active, min, intro) = (self.active, self.minimized, self.intro.is_some());
         for (i, t) in self.tabs.iter_mut().enumerate() {
             let on = i == active && t.page == Page::Web && !min && !intro && t.err.is_none();
             let Some(v) = &mut t.view else { continue };
             if on && (resized || !t.shown) {
-                v.bounds(self.content);
+                v.bounds(web_area);
             }
             if on != t.shown {
                 v.show(on);
@@ -2201,7 +2248,7 @@ impl App {
         let (x, w) = (o.left + self.s(34), o.right - o.left - self.s(72) - self.offer_w);
         unsafe {
             let _ = SetWindowPos(self.edit, None, x, o.top + (o.bottom - o.top - h) / 2, w.max(0), h, SWP_NOZORDER | SWP_NOACTIVATE);
-            let want = !self.bar_hidden();
+            let want = !self.bar_hidden() && !self.set.side_tabs;
             if IsWindowVisible(self.edit).as_bool() != want && !min {
                 let _ = ShowWindow(self.edit, if want { SW_SHOWNA } else { SW_HIDE });
             }
@@ -2624,10 +2671,11 @@ mod tests {
             history_dirty: false, history_writer: None, saved_session: String::new(), save_warned: false, env: None, env_creating: false,
             last_death: None, tabs: vec![], active: 0, next_id: 1, closed: vec![], icons: HashMap::new(),
             fav_bytes: HashMap::new(), groups: vec![], modals: vec![], dpi: 96, fonts: Fonts::new(96), dark: true,
+            accent: ui::accent_of(true, 0),
             edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, scroll: 0,
             typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), completion_target: String::new(), completion_off: false, last_typed: String::new(), last_all: String::new(), minimized: false,
             page_full: false, user_full: false, windowed: None, wall: None, frame: None, side_frame: None, bar_frame: None, painting: None, mem: vec![],
-            minute: 99, content: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
+            minute: 99, content: RECT::default(), panel: RECT::default(), web: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
             tog: [0.0; 6], side_scroll: 0, offer_w: 0, side_seen: 0, place: None, is_default: false, spin: 0.0,
             anim_ms: 0, section: 0, scroll_max: 0, thumbs: vec![], own_thumb: None, doused: None, lava: 0,
             peek: false, timers: (false, false), dls: dl::Dls::new(), intro: None, account: None, photo: None,

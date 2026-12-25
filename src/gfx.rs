@@ -1,5 +1,7 @@
 //! Pembungkus tipis GDI/GDI+ untuk menggambar antarmuka tanpa HTML.
+use std::cell::Cell;
 use std::ptr::null_mut;
+use std::sync::OnceLock;
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Gdi::*;
@@ -104,6 +106,18 @@ impl Surface {
             let _ = BitBlt(dc, x, y, self.w, self.h, Some(self.dc), 0, 0, SRCCOPY);
         }
     }
+    /// Lapisan warna tembus pandang di atas satu area (lewat kanvas sementara).
+    pub fn shade(&self, r: &RECT, argb: u32) {
+        Canvas::new(self.dc).shade(r, argb);
+    }
+    /// Tutup sudut `r` (`radius` bulat) dengan warna latar (lewat kanvas sementara).
+    pub fn mask(&self, r: &RECT, radius: i32, argb: u32) {
+        Canvas::new(self.dc).mask(r, radius, argb);
+    }
+    /// Garis tepi bawah `r` dengan ujung melengkung (lewat kanvas sementara).
+    pub fn border_bottom(&self, r: &RECT, radius: i32, argb: u32) {
+        Canvas::new(self.dc).border_bottom(r, radius, argb);
+    }
 }
 
 impl Drop for Surface {
@@ -116,7 +130,55 @@ impl Drop for Surface {
     }
 }
 
-pub struct Font(pub HFONT);
+pub struct Font(pub HFONT, Cell<*mut GpFont>);
+
+/// Font GDI+ yang bisa digambar di kanvas tanpa dimensi (lihat `Canvas::shape_text`).
+pub struct TextGp(*mut GpFont);
+
+impl TextGp {
+    /// Font dari nama keluarga dan tinggi em (px).
+    pub fn new(face: windows::core::PCWSTR, px: f32, bold: bool) -> Self {
+        let mut f = null_mut();
+        unsafe {
+            let mut fam: *mut GpFontFamily = null_mut();
+            if GdipCreateFontFamilyFromName(face, null_mut(), &mut fam).0 == 0 {
+                let style = if bold { FontStyleBold.0 } else { FontStyleRegular.0 };
+                GdipCreateFont(fam, px, style, UnitPixel, &mut f);
+                GdipDeleteFontFamily(fam);
+            }
+        }
+        Self(f)
+    }
+
+    /// Nama keluarga yang tersedia di sistem (mis. "Segoe UI" atau "Segoe UI Semibold").
+    pub fn exists(face: windows::core::PCWSTR) -> bool {
+        unsafe {
+            let mut fam: *mut GpFontFamily = null_mut();
+            let st = GdipCreateFontFamilyFromName(face, null_mut(), &mut fam);
+            if !fam.is_null() {
+                GdipDeleteFontFamily(fam);
+            }
+            st.0 == 0
+        }
+    }
+
+    pub fn px(&self) -> i32 {
+        if self.0.is_null() {
+            return 0;
+        }
+        let mut v = 0f32;
+        unsafe { GdipGetFontSize(self.0, &mut v) };
+        v.round() as i32
+    }
+}
+
+impl Drop for TextGp {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe { GdipDeleteFont(self.0) };
+        }
+    }
+}
 
 impl Font {
     pub fn new(px: i32, weight: i32, icon: bool) -> Self {
@@ -130,18 +192,41 @@ impl Font {
             true => w!("Segoe MDL2 Assets"),
             _ => w!("Segoe UI"),
         };
-        Self(unsafe {
-            CreateFontW(
-                -px, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, face,
-            )
-        })
+        Self(
+            unsafe {
+                CreateFontW(
+                    -px, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                    CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, face,
+                )
+            },
+            Cell::new(null_mut()),
+        )
+    }
+
+    /// Font GDI+ yang memakai HFONT yang sama (dibuat sekali saat dibutuhkan).
+    #[allow(dead_code)]
+    fn gp(&self) -> *mut GpFont {
+        let mut f = self.1.get();
+        if f.is_null() {
+            // LOGFONTW diambil dari HFONT supaya ukurannya sama persis dengan versi GDI.
+            let mut lf = LOGFONTW::default();
+            let n = unsafe { GetObjectW(self.0.into(), size_of::<LOGFONTW>() as i32, Some(&mut lf as *mut _ as *mut _)) };
+            if n > 0 {
+                unsafe { GdipCreateFontFromLogfontW(HDC(null_mut()), &lf, &mut f) };
+            }
+            self.1.set(f);
+        }
+        f
     }
 }
 
 impl Drop for Font {
     fn drop(&mut self) {
         unsafe {
+            let g = self.1.get();
+            if !g.is_null() {
+                GdipDeleteFont(g);
+            }
             let _ = DeleteObject(self.0.into());
         }
     }
@@ -228,6 +313,12 @@ impl Canvas {
         });
     }
 
+    /// Tutup sudut `r` (`radius` bulat) dengan warna `argb`, seperti `corners` tetapi bisa
+    /// dijalankan pada area yang lebih tinggi dari `h`.
+    pub fn mask(&self, r: &RECT, radius: i32, argb: u32) {
+        self.corners(r, radius, argb);
+    }
+
     fn shape(&self, r: &RECT, argb: u32, argb2: u32, build: impl FnOnce(*mut GpPath)) {
         let (w, h) = (r.right - r.left, r.bottom - r.top);
         if w <= 0 || h <= 0 {
@@ -251,6 +342,17 @@ impl Canvas {
         }
     }
 
+    /// Garis dari `path` selebar 1px, untuk busur dan lengkung yang tidak boleh memotong latar
+    /// di luar `r` seperti `round`.
+    pub fn stroke_arc(&self, x: f32, y: f32, r: f32, a0: f32, argb: u32) {
+        unsafe {
+            let mut pen = null_mut();
+            GdipCreatePen1(argb, 1.0, UnitPixel, &mut pen);
+            GdipDrawArc(self.g, pen, x, y, r * 2.0, r * 2.0, a0, 90.0);
+            GdipDeletePen(pen);
+        }
+    }
+
     /// Busur setebal `t` di dalam `r`; sudut dalam derajat, 0 = kanan.
     pub fn arc(&self, r: &RECT, t: i32, argb: u32, start: f32, sweep: f32) {
         let i = t / 2;
@@ -266,6 +368,72 @@ impl Canvas {
         }
     }
 
+    /// Titik-titik busur (derajat, 0 = kanan, kelipatan searah jarum jam di layar).
+
+    fn line(&self, pts: &[PointF], t: f32, argb: u32) {
+        if pts.len() < 2 {
+            return;
+        }
+        unsafe {
+            let mut pen = null_mut();
+            GdipCreatePen1(argb, t.max(0.5) as f32, UnitPixel, &mut pen);
+            GdipDrawLines(self.g, pen, pts.as_ptr(), pts.len() as i32);
+            GdipDeletePen(pen);
+        }
+    }
+    fn join(&self, pts: Vec<PointF>, argb: u32) {
+        if pts.len() < 2 {
+            return;
+        }
+        unsafe {
+            let mut pen = null_mut();
+            GdipCreatePen1(argb, 1.1, UnitPixel, &mut pen);
+            GdipSetPenLineJoin(pen, LineJoinRound);
+            GdipDrawLines(self.g, pen, pts.as_ptr(), pts.len() as i32);
+            GdipDeletePen(pen);
+        }
+    }
+    /// Gambar tombol jendela bergaya Windows: garis tipis, hover abu-abu, tutup merah.
+    pub fn winglyph(&self, r: &RECT, glyph: u32, hover: f32, fg: u32, hover_bg: u32, radius: i32) {
+        use crate::gfx_tokens::WinGlyph;
+        let g = match glyph {
+            1 => WinGlyph::Min,
+            2 => WinGlyph::Max,
+            3 => WinGlyph::Restore,
+            _ => WinGlyph::Close,
+        };
+        // `fg` boleh warna RGB (tanpa byte alfa); GDI+ butuh ARGB jadi tambahkan alfa penuh.
+        let solid = |c: u32| 0xff00_0000 | c;
+        let mix = |a: u32, b: u32, t: f32| {
+            let f = |sh: u32| ((a >> sh & 255) as f32 + ((b >> sh & 255) as f32 - (a >> sh & 255) as f32) * t.clamp(0.0, 1.0)) as u32;
+            f(16) << 16 | f(8) << 8 | f(0)
+        };
+        if hover > 0.0 {
+            let bg = if g == WinGlyph::Close { 0xe0263c } else { hover_bg };
+            self.round(r, radius, ((hover * 255.0) as u32) << 24 | mix(hover_bg, bg, hover));
+        }
+        let (cx, cy) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
+        let color = solid(if g == WinGlyph::Close { mix(fg, 0xffffff, hover) } else { fg });
+        let d = (r.bottom - r.top) as f32 * 0.16;
+        match g {
+            WinGlyph::Min => {
+                self.line(&[PointF { X: cx - d, Y: cy }, PointF { X: cx + d, Y: cy }], 1.0, color);
+            }
+            WinGlyph::Max => {
+                self.line(&[PointF { X: cx - d, Y: cy - d }, PointF { X: cx + d, Y: cy - d }, PointF { X: cx + d, Y: cy + d }, PointF { X: cx - d, Y: cy + d }, PointF { X: cx - d, Y: cy - d }], 1.0, color);
+            }
+            WinGlyph::Restore => {
+                // dua kotak bertumpuk: kotak belakang (kiri atas) dan kotak depan (kanan bawah)
+                let (o, q) = (d * 0.5, d);
+                self.line(&[PointF { X: cx - q + o, Y: cy - q }, PointF { X: cx + q, Y: cy - q }, PointF { X: cx + q, Y: cy + q - o }], 1.0, color);
+                self.line(&[PointF { X: cx - q + o, Y: cy - q + o }, PointF { X: cx - q + o, Y: cy + q }, PointF { X: cx + q, Y: cy + q }, PointF { X: cx + q, Y: cy - q + o }, PointF { X: cx - q + o, Y: cy - q + o }], 1.0, color);
+            }
+            WinGlyph::Close => {
+                self.line(&[PointF { X: cx - d, Y: cy - d }, PointF { X: cx + d, Y: cy + d }], 1.0, color);
+                self.line(&[PointF { X: cx + d, Y: cy - d }, PointF { X: cx - d, Y: cy + d }], 1.0, color);
+            }
+        }
+    }
     /// Logo Madify: huruf M dari dua lidah api, digambar sebagai vektor.
     pub fn logo(&self, x: i32, y: i32, size: i32) {
         const L: [f32; 38] = [
@@ -334,6 +502,57 @@ impl Canvas {
         }
     }
 
+    /// Font GDI+ untuk menggambar teks di dalam bidang (tab aktif).
+    fn fmt() -> *mut GpStringFormat {
+        static FMT: OnceLock<usize> = OnceLock::new();
+        unsafe {
+            *FMT.get_or_init(|| {
+                let mut f: *mut GpStringFormat = null_mut();
+                GdipCreateStringFormat(0, 0x0409, &mut f);
+                GdipSetStringFormatTrimming(f, StringTrimmingEllipsisCharacter);
+                GdipSetStringFormatFlags(f, StringFormatFlagsNoWrap.0 | StringFormatFlagsLineLimit.0);
+                f as usize
+            }) as *mut _
+        }
+    }
+
+    /// Bidang `r` diisi `fill` (atau gradasi `fill`..`fill2`) lalu ditimpa teks `s` warna `fg`.
+    /// Dipakai untuk tab aktif supaya latar dan teksnya ikut bentuk bidang yang sama.
+    /// `fill == 0` berarti hanya teks: latar di belakangnya (bentuk tab + kaki) dibiarkan.
+    pub fn shape_text(&self, r: &RECT, fill: u32, fill2: u32, s: &str, fg: u32, font: &TextGp) {
+        if r.right <= r.left || r.bottom <= r.top {
+            return;
+        }
+        let layout = RectF { X: r.left as f32, Y: r.top as f32, Width: (r.right - r.left) as f32, Height: (r.bottom - r.top) as f32 };
+        unsafe {
+            GdipSetClipRectI(self.g, r.left, r.top, r.right - r.left, r.bottom - r.top, CombineModeReplace);
+            if fill != 0 {
+                let mut b: *mut GpSolidFill = null_mut();
+                if fill == fill2 {
+                    GdipCreateSolidFill(fill, &mut b);
+                } else {
+                    let gr = Rect { X: r.left - 1, Y: r.top - 1, Width: r.right - r.left + 2, Height: r.bottom - r.top + 2 };
+                    let mut g = null_mut();
+                    GdipCreateLineBrushFromRectI(&gr, fill, fill2, LinearGradientModeHorizontal, WrapModeTileFlipXY, &mut g);
+                    b = g as _;
+                }
+                GdipFillRectangleI(self.g, b as _, r.left, r.top, r.right - r.left, r.bottom - r.top);
+                GdipDeleteBrush(b as _);
+            }
+            if !s.is_empty() && !font.0.is_null() {
+                let mut t: *mut GpSolidFill = null_mut();
+                GdipCreateSolidFill(0xff00_0000 | (fg & 0xffffff), &mut t);
+                GdipSetTextRenderingHint(self.g, TextRenderingHintClearTypeGridFit);
+                let f = Self::fmt();
+                GdipSetStringFormatLineAlign(f, StringAlignmentCenter);
+                let wide: Vec<u16> = s.encode_utf16().collect();
+                GdipDrawString(self.g, windows::core::PCWSTR(wide.as_ptr()), wide.len() as i32, font.0, &layout, f, t as *const _);
+                GdipDeleteBrush(t as _);
+            }
+            GdipResetClip(self.g);
+        }
+    }
+
     /// Teks beberapa baris.
     pub fn para(&self, s: &str, r: &RECT, font: &Font, rgb: u32) {
         let mut buf: Vec<u16> = s.encode_utf16().take(1000).collect();
@@ -367,6 +586,64 @@ impl Canvas {
             DrawTextW(self.dc, &mut buf, &mut r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
         }
         r.right
+    }
+    /// Bentuk tab aktif yang menyatu dengan bingkai konten: kotak tab bersudut bulat `rad` di
+    /// atas, turun sampai `bot` (tepi bawah tab), lalu di bawah garis atas bingkai (`gate_y`)
+    /// melebar lewat dua kaki cekung selebar `w` yang mendarat di garis itu. `gap` = jarak
+    /// tambahan kaki di luar sisi tab, `h` = tinggi kaki (termasuk 1px garis), `argb` = isi.
+    /// Satu path supaya tepinya anti-ali dan mulus.
+    pub fn seam(&self, r: &RECT, rad: i32, gate_y: i32, w: i32, gap: i32, h: i32, argb: u32) {
+        if r.right <= r.left || h <= 0 || w <= 0 {
+            return;
+        }
+        let (xl, xr) = (r.left as f32, r.right as f32);
+        let rf = rad.max(0) as f32;
+        let (top, bot) = (r.top as f32, r.bottom as f32);
+        let hh = (h - 1).max(0) as f32;
+        let (wf, gf, y) = (w as f32, gap as f32, gate_y as f32);
+        let boxr = RECT { left: r.left - gap - w, top: r.top, right: r.right + gap + w, bottom: r.bottom + 1 };
+        self.shape(&boxr, argb, argb, move |p| unsafe {
+            GdipStartPathFigure(p);
+            // sisi kiri tab, dari sudut atas kiri turun sampai ujung kaki kiri di `y - hh`
+            GdipAddPathArc(p, xl, top, rf * 2.0, rf * 2.0, 180.0, 90.0);
+            GdipAddPathLine(p, xl, top + rf, xl, y - hh);
+            // kaki kiri: cekung, dari sisi tab di `y - hh` melebar ke kiri sampai `y`
+            GdipAddPathArc(p, xl - gf - wf, y - hh * 2.0, wf * 2.0, hh * 2.0, 270.0, 90.0);
+            // telapak kiri: 1px di bawah garis bingkai, lalu naik ke sisi tab
+            GdipAddPathLine(p, xl - gf - wf, y, xl - gf, y);
+            // sisi kiri bawah tab: dari `(xl - gf, y)` masuk ke `xl` di `y`
+            GdipAddPathLine(p, xl - gf, y, xl, y);
+            GdipAddPathLine(p, xl, y, xl, bot);
+            GdipAddPathLine(p, xl, bot, xr, bot);
+            GdipAddPathLine(p, xr, bot, xr, y);
+            // sisi kanan: kebalikan sisi kiri
+            GdipAddPathLine(p, xr, y, xr + gf, y);
+            GdipAddPathLine(p, xr + gf, y, xr + gf + wf, y);
+            GdipAddPathArc(p, xr + gf - wf, y - hh * 2.0, wf * 2.0, hh * 2.0, 180.0, 90.0);
+            GdipAddPathLine(p, xr, y - hh, xr, top + rf);
+            // sudut atas kanan tab, lalu tutup ke sudut atas kiri
+            GdipAddPathArc(p, xr - rf * 2.0, top, rf * 2.0, rf * 2.0, 270.0, 90.0);
+            GdipClosePathFigure(p);
+        });
+    }
+    /// Garis tepi 1px di bagian bawah `r` yang kedua ujungnya melengkung ke atas (`radius`).
+    pub fn border_bottom(&self, r: &RECT, radius: i32, argb: u32) {
+        let r0 = radius.max(0) as f32;
+        let (l, rt) = (r.left as f32 + r0, r.right as f32 - r0);
+        let (ym, yb) = (r.top as f32 - r0, r.bottom as f32 - r0);
+        let mut pts = vec![PointF { X: l - r0, Y: ym }];
+        for i in (0..=6).rev() {
+            let a = std::f32::consts::FRAC_PI_2 * i as f32 / 6.0;
+            pts.push(PointF { X: l - r0 * a.sin(), Y: yb + r0 * a.cos() });
+        }
+        pts.push(PointF { X: l, Y: r.bottom as f32 });
+        pts.push(PointF { X: rt, Y: r.bottom as f32 });
+        for i in 0..=6 {
+            let a = std::f32::consts::FRAC_PI_2 * i as f32 / 6.0;
+            pts.push(PointF { X: rt + r0 * a.sin(), Y: yb + r0 * a.cos() });
+        }
+        pts.push(PointF { X: rt + r0, Y: ym });
+        self.join(pts, argb);
     }
 }
 

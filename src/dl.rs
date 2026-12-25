@@ -284,7 +284,7 @@ impl App {
         let k = self.col();
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
-        let area = self.content;
+        let area = self.panel;
         let (ga, gb) = self.grad();
         c.fill(&area, k.page);
         let w = s(860).min(area.right - s(40));

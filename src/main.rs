@@ -4,6 +4,8 @@
 mod app;
 mod crx;
 mod engine;
+#[path = "ui_tokens.rs"]
+mod gfx_tokens;
 mod gfx;
 mod google;
 mod lang;

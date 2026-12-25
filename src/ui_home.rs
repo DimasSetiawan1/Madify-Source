@@ -45,14 +45,14 @@ impl App {
     }
 
     pub(in super::super) fn paint_home(&mut self, buf: &Surface) {
-        let (w, h) = (self.content.right.max(1), (self.content.bottom - self.content.top).max(1));
-        let top = self.content.top;
+        let (w, h) = (self.panel.right.max(1), (self.panel.bottom - self.panel.top).max(1));
+        let top = self.panel.top;
         self.prepare_wall(buf.dc, w, h);
         let c = Canvas::new(buf.dc);
         match &self.wall {
             Some((_, sf)) if sf.w == w && sf.h == h => sf.copy_to(buf.dc, 0, top),
             Some((_, sf)) => sf.stretch_to(buf.dc, 0, top, w, h),
-            None => c.fill(&self.content, 0x120a1c),
+            None => c.fill(&self.panel, 0x120a1c),
         }
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;

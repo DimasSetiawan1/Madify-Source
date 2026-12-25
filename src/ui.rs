@@ -17,6 +17,14 @@ mod ui_list;
 #[path = "ui_chrome.rs"]
 mod ui_chrome;
 
+/// Token desain (warna, radius, jarak) ada di `ui_tokens.rs`, tersedia lewat `super::*`.
+
+/// Warna aksen polos (satu warna) untuk teks dan ikon aktif.
+pub fn accent_of(dark: bool, theme: usize) -> u32 {
+    let a = THEMES[theme.min(THEMES.len() - 1)];
+    lerp(a.1, a.2, if dark { 0.7 } else { 0.15 })
+}
+
 /// Tema: nama, dua ujung gradasi, dan warna khas untuk bar, kartu, serta latar.
 pub const THEMES: [(&str, u32, u32, u32); 12] = [
     ("Api", 0xe02a55, 0xffa63a, 0x7a55b0),
@@ -127,16 +135,7 @@ pub(super) const fn op(c: u32) -> u32 {
     0xff00_0000 | c
 }
 
-// ---- radius sudut (dalam px pada DPI 96) ----
-
-/// Radius sudut tombol dan kotak isian.
-pub(super) const R_BTN: i32 = 19;
-/// Radius sudut kartu dan panel.
-pub(super) const R_CARD: i32 = 16;
-/// Radius sudut baris pengaturan.
-pub(super) const R_ROW: i32 = 14;
-/// Radius sudut chip dan tab.
-pub(super) const R_CHIP: i32 = 11;
+// ---- token desain (warna, radius, jarak) ada di ui_tokens.rs; submodul memakainya lewat super::* ----
 
 pub(super) fn inset(r: &RECT, d: i32) -> RECT {
     RECT { left: r.left + d, top: r.top + d, right: r.right - d, bottom: r.bottom - d }
@@ -154,8 +153,7 @@ impl App {
     }
     /// Warna aksen polos untuk teks dan ikon.
     pub(super) fn ac(&self) -> u32 {
-        let (a, b) = self.grad();
-        lerp(a & 0xffffff, b & 0xffffff, if self.dark { 0.7 } else { 0.15 })
+        self.accent
     }
     pub(super) fn glow(&self, h: Hit) -> f32 {
         self.anim.get(&h).copied().unwrap_or(0.0)
@@ -205,29 +203,69 @@ impl App {
 
     // ---- komponen ----
 
-    /// Lebar toolbar. Dengan tab vertikal, tombol jendela dan celah untuk menggeser ikut di baris ini.
-    fn bar_w(&self, w: i32) -> i32 {
-        if self.set.side_tabs { w - self.s(138 + 32) } else { w }
+    /// X awal isi toolbar: tepi kiri bingkai konten ditambah jarak.
+    fn nav_x(&self) -> i32 {
+        let s = |v: i32| self.s(v);
+        if self.set.side_tabs { s(TAB_H + EDGE + GAP) } else { s(EDGE + EDGE + GAP) }
     }
 
+    /// X awal kelompok tombol aksi kanan (bookmark, unduhan, tab baru, menu).
+    /// Kelompoknya menempel ke tepi kanan bingkai konten, jadi posisinya tidak bergantung `bar_w`.
+    pub(super) fn action_x(&self, w: i32) -> i32 {
+        let s = |v: i32| self.s(v);
+        let side = if self.set.side_tabs { self.side_w(w) } else { 0 };
+        let frame_right = w - side - s(EDGE);
+        frame_right - s(GAP + ACTION_W * ACTIONS)
+    }
+
+    /// Kotak alamat: di dalam bingkai konten, di antara tombol navigasi dan kelompok aksi kanan.
+    /// Ujung kanannya dikurangi pil unduhan, gugus ekstensi, dan pil meter yang duduk di kiri
+    /// kelompok aksi.
     pub(super) fn omni_rect(&self, w: i32) -> RECT {
-        let x = self.s(166);
-        let w = self.bar_w(w);
-        rect(x, self.s(47) - self.lift(), (w - x - self.s(162) - self.dl_pill_w(w) - self.ext_w()).max(self.s(60)), self.s(34))
+        let s = |v: i32| self.s(v);
+        let x = self.nav_x() + s(TOOL_BTN * 3 + GAP);
+        let ax = self.action_x(w);
+        let right = ax - s(GAP) - self.dl_pill_w(w) - self.ext_w() - s(96 + GAP);
+        rect(x, self.tool_y(), (right - x).max(s(60)), s(TOOL_BTN))
+    }
+
+    /// Y bilah toolbar di dalam bingkai konten (di bawah bilah tab, di dalam garis tepi bingkai).
+    pub(super) fn tool_y(&self) -> i32 {
+        let s = |v: i32| self.s(v);
+        let top = s(EDGE + TAB_H + EDGE);
+        top + (s(TOOL_H) - s(TOOL_BTN)) / 2
+    }
+
+    /// Warna bingkai jendela (bilah tab dan pinggir di luar bingkai konten).
+    pub(super) fn frame_col(&self, k: Colors) -> u32 {
+        if self.private { lerp(k.bar, k.private, 0.7) } else { k.bar }
+    }
+
+    /// Kotak bingkai konten di dalam jendela selebar `w` dan setinggi `h`: di bawah bilah tab
+    /// (`TAB_H`), dengan garis tepi `EDGE` di kiri, kanan, dan bawah.
+    pub(super) fn frame_box(&self, w: i32, h: i32) -> RECT {
+        let s = |v: i32| self.s(v);
+        let left = self.content.left + s(EDGE);
+        let bottom = h - s(EDGE);
+        rect(left, s(TAB_H + EDGE), (w - left - s(EDGE)).max(0), (bottom - s(TAB_H + EDGE)).max(0))
     }
 
     pub(super) fn button(&mut self, c: &Canvas, r: RECT, glyph: &str, h: Hit, enabled: bool, color: Option<u32>) {
         let k = self.col();
+        let d = self.s(ICON);
+        let gr = rect(r.left + (r.right - r.left - d) / 2, r.top + (r.bottom - r.top - d) / 2, d, d);
         if enabled {
             let g = self.glow(h);
-            if g > 0.0 {
-                let press = if self.pressed == Some(h) { self.s(2) } else { 0 };
-                c.round(&inset(&r, press), self.rs(R_CHIP), ((g * 255.0) as u32) << 24 | k.hover);
+            let down = self.pressed == Some(h);
+            if g > 0.0 || down {
+                let press = if down { self.s(2) } else { 0 };
+                let bg = if down { k.press } else { k.hover };
+                c.round(&inset(&r, press), self.rs(R_CHIP), ((g.max(if down { 1.0 } else { 0.0 }) * 255.0) as u32) << 24 | bg);
             }
             self.hits.push((r, h));
         }
-        let fg = if enabled { lerp(color.unwrap_or(k.text), self.ac(), self.glow(h) * 0.55) } else { lerp(k.bar, k.dim, 0.45) };
-        c.text(glyph, &r, &self.fonts.icon, fg, CENTER);
+        let fg = if enabled { lerp(color.unwrap_or(k.text), self.ac(), self.glow(h) * 0.55) } else { k.faint };
+        c.text(glyph, &gr, &self.fonts.icon, fg, CENTER);
     }
 
     /// Ikon satu ekstensi tersemat di toolbar: latar saat disorot, lalu ikon aslinya.
@@ -403,6 +441,9 @@ impl App {
             let whole = &buf;
             let buf = part.as_ref().unwrap_or(whole);
             self.content = RECT { left: 0, right: real.right - side, ..real };
+            // Bingkai konten jendela untuk halaman selebar ini (dipakai halaman untuk tata letak).
+            let f = self.frame_box(real.right, r.bottom);
+            self.panel = inset(&f, self.s(EDGE + GAP));
             match self.tabs[self.active].page {
                 Page::Home => self.paint_home(buf),
                 Page::Settings => self.paint_settings(buf),
@@ -423,16 +464,41 @@ impl App {
                 _ => self.paint_list(buf),
             }
             self.content = real;
+            self.panel = real;
             if let Some(p) = part.take() {
                 self.hits.iter_mut().for_each(|(r, _)| (r.left, r.right) = (r.left + side, r.right + side));
                 p.copy_to(whole.dc, side, 0);
                 self.side_frame = Some(p);
+            }
+            if side > 0 {
+                // Pinggir kiri area kanvas tetap bingkai supaya sudut bingkai konten yang membulat
+                // tidak tertutup isi halaman.
+                let k = self.col();
+                let base = self.frame_col(k);
+                let x = self.panel.left;
+                whole.shade(&rect(x, 0, r.right - x, h), 0xff00_0000 | base);
             }
         }
         if top > 0 {
             // Bagian halaman yang tergulir ke bawah toolbar tidak boleh menangkap klik.
             self.hits.iter_mut().for_each(|(r, _)| r.top = r.top.max(top));
             self.paint_chrome(&buf, r.right);
+        }
+        if web {
+            // Halaman web: bingkai dan bayangannya digambar chrome di atas WebView2.
+            let k = self.col();
+            let base = self.frame_col(k);
+            let b = self.frame_box(r.right, r.bottom);
+            let rad = self.rs(R_FRAME);
+            buf.mask(&b, rad, 0xff00_0000 | base);
+            buf.border_bottom(&b, self.s(6), 0xff00_0000 | k.line);
+            let sh = rect(b.left, b.bottom, b.right - b.left, self.s(10));
+            let mut i = 0;
+            while i < self.s(10) {
+                let a = (20.0 * (1.0 - i as f32 / self.s(10) as f32).powf(1.6)) as u32;
+                buf.shade(&rect(sh.left, b.bottom + i, sh.right - sh.left, 1), a << 24);
+                i += 1;
+            }
         }
         if side > 0 {
             let bar = Self::reuse_surface(&mut self.bar_frame, dc, side, r.bottom - top);
