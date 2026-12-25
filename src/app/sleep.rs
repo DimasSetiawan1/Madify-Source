@@ -175,4 +175,23 @@ impl App {
         self.tabs.iter().any(|t| t.burn.is_some()) && !self.minimized
     }
 
+    pub(crate) fn on_douse(&mut self) -> bool {
+        let mut n = 0;
+        for t in self.tabs.iter_mut().filter(|t| t.can_sleep()) {
+            if let Some(v) = &mut t.view {
+                v.suspend();
+                n += 1;
+            }
+        }
+        self.doused = Some((self.mem_total(), if n == 0 { Some(0) } else { None }, Instant::now()));
+        true
+    }
+
+    pub(crate) fn on_refuel(&mut self, id: u64) -> bool {
+        let end = self.fuse();
+        if let Some(i) = self.index(id) {
+            self.tabs[i].burn = Some(end);
+        }
+        true
+    }
 }

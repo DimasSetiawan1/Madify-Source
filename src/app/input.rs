@@ -159,4 +159,33 @@ impl App {
         changed
     }
 
+    pub(crate) fn on_key(&mut self, k: u16) -> bool {
+        match VIRTUAL_KEY(k) {
+            VK_RETURN | VK_RIGHT => {
+                self.intro_go(0);
+                true
+            }
+            VK_LEFT => {
+                self.intro_go(1);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn on_wheel_side(&mut self, d: i32) {
+        self.side_scroll -= d * self.s(74) / 120;
+    }
+
+    pub(crate) fn on_wheel_page(&mut self, d: i32) {
+        self.scroll = (self.scroll - d * self.s(90) / 120).clamp(0, self.scroll_max);
+    }
+
+    pub(crate) fn on_pop_blur(&mut self) -> bool {
+        // Abaikan kabar basi bila menu lain sudah terbuka lagi.
+        if unsafe { GetForegroundWindow() } != self.menu {
+            self.close_pop();
+        }
+        false
+    }
 }

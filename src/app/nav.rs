@@ -357,4 +357,151 @@ impl App {
         self.can_accept_completion()
     }
 
+    pub(crate) fn on_env_ready(&mut self, r: windows::core::Result<Env>) {
+        match r {
+            Ok(env) => {
+                self.env_creating = false;
+                self.env = Some(env);
+                for i in 0..self.tabs.len() {
+                    if std::mem::take(&mut self.tabs[i].creating) {
+                        self.ensure_view(i);
+                    }
+                }
+            }
+            Err(e) => self.env_failed(&e),
+        }
+    }
+
+    pub(crate) fn on_view_ready(&mut self, id: u64, r: windows::core::Result<ICoreWebView2Controller>) -> bool {
+        self.view_ready(id, r);
+        true
+    }
+
+    pub(crate) fn on_engine_died(&mut self) -> bool {
+        if self.env.take().is_some() {
+            self.extension.pop = None;
+            self.extension.synced = false;
+            for t in &mut self.tabs {
+                t.view = None;
+                t.creating = false;
+                t.shown = false;
+                t.loading = false;
+                t.audio = false;
+            }
+            self.page_full = false;
+            let again = self.last_death.is_some_and(|d| d.elapsed() < Duration::from_secs(20));
+            self.last_death = Some(Instant::now());
+            if again {
+                self.cur().page = Page::Home;
+                self.modals.push(Modal::Msg(tr("Mesin web berhenti berulang kali. Tab dikembalikan ke home page.").into()));
+            } else {
+                self.entered_page();
+            }
+        }
+        true
+    }
+
+    pub(crate) fn on_go(&mut self, t: String) -> bool {
+        let u = store::resolve(&t, self.set.engine);
+        self.open_new(&u);
+        true
+    }
+
+    pub(crate) fn on_url_typed(&mut self) -> bool {
+        self.typed = true;
+        let all = self.edit_text();
+        let sel = self.edit_selection();
+        // Teks yang diketik pengguna: awalan sebelum akhiran yang terseleksi.
+        let typed = match sel {
+            Some((start, end)) if start < end && end as usize <= all.encode_utf16().count() => {
+                let units: Vec<u16> = all.encode_utf16().collect();
+                String::from_utf16_lossy(&units[..start as usize])
+            }
+            _ => all.clone(),
+        };
+        self.completion_off = decide_completion_off(&self.last_typed, &typed, &all, &self.last_all, self.completion_off);
+        self.last_typed = typed.clone();
+        self.last_all = all;
+        self.sugg = suggest(&typed, &self.marks, &self.history, 7);
+        self.sugg_sel = -1;
+        match completion_decision(&typed, &self.marks, &self.history, self.completion_off) {
+            Some((full, suffix)) => {
+                self.completion_target = full;
+                self.completion = suffix;
+                self.show_completion_in_edit(&typed);
+            }
+            None => {
+                self.completion_target.clear();
+                self.completion.clear();
+            }
+        }
+        self.show_suggest();
+        false
+    }
+
+    pub(crate) fn on_url_enter(&mut self) -> bool {
+        let selected = (self.sugg_sel >= 0 && (self.sugg_sel as usize) < self.sugg.len())
+            .then(|| self.sugg[self.sugg_sel as usize].url.clone());
+        let target = enter_target(&self.visible_edit_text(), selected.as_deref());
+        if !target.trim().is_empty() && !self.typed_dns(&target) {
+            let u = store::resolve(&target, self.set.engine);
+            self.navigate(&u);
+        }
+        true
+    }
+
+    pub(crate) fn on_url_accept(&mut self) -> bool {
+        self.accept_completion();
+        false
+    }
+
+    pub(crate) fn on_url_esc(&mut self) -> bool {
+        if self.sugg.is_empty() {
+            self.typed = false;
+            self.shown_url.1 = "\0".into();
+            self.sync();
+            if self.cur().page != Page::Home {
+                self.focus_content();
+            }
+        }
+        self.hide_suggest();
+        true
+    }
+
+    pub(crate) fn on_url_arrow(&mut self, d: i32) -> bool {
+        if !self.sugg.is_empty() {
+            let n = self.sugg.len() as i32;
+            self.sugg_sel = if self.sugg_sel < 0 && d < 0 { n - 1 } else { (self.sugg_sel + d).rem_euclid(n) };
+            let u = self.sugg[self.sugg_sel as usize].url.clone();
+            self.set_edit(&u);
+            self.completion.clear();
+            self.completion_target.clear();
+            let end = u.encode_utf16().count();
+            self.select_edit_range(end, end);
+            unsafe { let _ = InvalidateRect(Some(self.popup), None, false); }
+        }
+        false
+    }
+
+    pub(crate) fn on_suggest_click(&mut self, y: i32) -> bool {
+        let i = (y / self.s(40)).max(0) as usize;
+        if let Some(b) = self.sugg.get(i) {
+            let u = b.url.clone();
+            self.navigate(&u);
+        }
+        true
+    }
+
+    pub(crate) fn on_dom(&mut self, id: u64) -> bool {
+        if let Some(v) = self.index(id).and_then(|i| self.tabs[i].view.as_ref()) {
+            v.paper(0xffffff);
+        }
+        false
+    }
+
+    pub(crate) fn on_section(&mut self, i: usize) -> bool {
+        self.section = i;
+        self.open_page(Page::Settings);
+        true
+    }
 }

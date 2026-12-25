@@ -236,4 +236,70 @@ impl App {
         }
     }
 
+    pub(crate) fn on_size(&mut self, min: bool) -> bool {
+        self.minimized = min;
+        self.cur().seen = Instant::now();
+        self.hide_suggest();
+        true
+    }
+
+    pub(crate) fn on_moved(&mut self) -> bool {
+        self.hide_suggest();
+        if let Some(v) = &self.cur().view {
+            v.moved();
+        }
+        false
+    }
+
+    pub(crate) fn on_dpi(&mut self, d: u32) -> bool {
+        self.dpi = d as i32;
+        self.fonts = Fonts::new(self.dpi);
+        self.set_edit_font();
+        true
+    }
+
+    pub(crate) fn on_focus(&mut self) -> bool {
+        // Pengguna mungkin baru kembali dari pengaturan Windows.
+        self.is_default = crate::shell::is_default();
+        if self.cur().page == Page::Web && !self.minimized {
+            if let Some(v) = &self.cur().view {
+                v.focus();
+            }
+        }
+        false
+    }
+
+    pub(crate) fn on_scene_ready(&mut self) -> bool {
+        if let Some((key, w, h, px)) = self.painting.take().and_then(|r| r.try_recv().ok()) {
+            let dc = unsafe { GetDC(Some(self.hwnd)) };
+            self.wall = Some((key, Surface::from_pixels(dc, &px, w, h)));
+            unsafe { ReleaseDC(Some(self.hwnd), dc) };
+        }
+        true
+    }
+
+    pub(crate) fn on_peek(&mut self) -> bool {
+        let mut p = POINT::default();
+        let mut r = RECT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut p);
+            let _ = ScreenToClient(self.hwnd, &mut p);
+            let _ = GetClientRect(self.hwnd, &mut r);
+        }
+        let typing = unsafe { GetFocus() } == self.edit;
+        let inside = p.x >= 0 && p.x < r.right;
+        let want = inside && p.y >= 0 && (p.y <= 1 || self.peek && p.y < self.chrome_h() + self.s(24))
+            || self.peek && (typing || self.pop.is_some());
+        let changed = want != self.peek;
+        self.peek = want;
+        changed
+    }
+
+    pub(crate) fn on_theme(&mut self) -> bool {
+        let paint = self.set.mode == 0 && crate::system_dark() != self.dark;
+        if paint {
+            self.apply_mode();
+        }
+        paint
+    }
 }

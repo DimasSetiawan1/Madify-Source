@@ -163,4 +163,59 @@ impl App {
         }
     }
 
+    pub(crate) fn on_del_bookmark(&mut self, i: usize) {
+        if i < self.marks.len() {
+            self.marks.remove(i);
+            self.save_marks();
+        }
+    }
+
+    pub(crate) fn on_del_history(&mut self, i: usize) {
+        let n = self.history.len();
+        if i < n {
+            self.history.remove(n - 1 - i);
+            self.history_dirty = true;
+            self.save_all();
+        }
+    }
+
+    pub(crate) fn on_wallpaper(&mut self, w: String) {
+        self.set.wallpaper = w;
+        self.wall = None;
+        self.save_settings();
+    }
+
+    pub(crate) fn on_clear_history(&mut self) {
+        self.history.clear();
+        self.history_dirty = true;
+        self.closed.clear();
+        self.scroll = 0;
+        self.save_all();
+    }
+
+    pub(crate) fn on_clear_data(&mut self) {
+        match self.tabs.iter().filter(|t| t.burn.is_none()).find_map(|t| t.view.as_ref()) {
+            Some(v) => {
+                v.clear_data();
+                self.modals.push(Modal::Msg(tr("Cookie, cache, dan data situs dihapus.").into()));
+            }
+            None => self.modals.push(Modal::Msg(tr("Buka satu situs dulu, lalu coba lagi. Mesin web sedang tidak menyala.").into())),
+        }
+    }
+
+    pub(crate) fn on_save(&mut self) {
+        // Windows akan dimatikan: tulis semuanya tanpa menunggu thread latar.
+        self.save_all();
+        self.flush_history();
+    }
+
+    pub(crate) fn on_force_quit(&mut self) {
+        self.save_all();
+        self.flush_history();
+        self.modals.push(Modal::Destroy);
+    }
+
+    pub(crate) fn on_import(&mut self, f: PathBuf) {
+        self.import(&f);
+    }
 }

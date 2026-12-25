@@ -57,4 +57,9 @@ impl App {
         }
     }
 
+    pub(crate) fn on_tick(&mut self) -> bool {
+        self.ask_update();
+        self.refresh_exts();
+        self.tick()
+    }
 }

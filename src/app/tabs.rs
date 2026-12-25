@@ -271,4 +271,235 @@ impl App {
         }
     }
 
+    pub(crate) fn on_title(&mut self, id: u64, t: String) {
+        if let Some(i) = self.index(id) {
+            let url = self.tabs[i].url.clone();
+            let burn = self.tabs[i].burn.is_some();
+            if let Some(v) = self.history.iter_mut().rev().take(20).find(|v| !burn && v.url == url) {
+                v.title = t.clone();
+                self.history_dirty = true;
+            }
+            self.tabs[i].title = t;
+        }
+    }
+
+    pub(crate) fn on_source(&mut self, id: u64, url: String, new_doc: bool) {
+        if let Some(i) = self.index(id) {
+            if host_of(&url) != host_of(&self.tabs[i].url) {
+                self.tabs[i].icon = self.icons.get(host_of(&url)).cloned();
+            }
+            self.tabs[i].url = url;
+            if !new_doc {
+                self.visit(i);
+            }
+        }
+    }
+
+    pub(crate) fn on_loading(&mut self, id: u64) {
+        if let Some(i) = self.index(id) {
+            self.tabs[i].loading = true;
+            self.tabs[i].err = None;
+            self.tabs[i].pip = false;
+        }
+    }
+
+    pub(crate) fn on_loaded(&mut self, id: u64, ok: bool, code: i32) {
+        if let Some(i) = self.index(id) {
+            self.tabs[i].loading = false;
+            self.tabs[i].err = if ok { None } else { engine::why_failed(code) };
+            if ok {
+                self.visit(i);
+            }
+        }
+    }
+
+    pub(crate) fn on_nav(&mut self, id: u64, b: bool, f: bool) {
+        if let Some(i) = self.index(id) {
+            self.tabs[i].back = b;
+            self.tabs[i].fwd = f;
+        }
+    }
+
+    pub(crate) fn on_favicon(&mut self, id: u64, img: Option<Image>, bytes: Vec<u8>) {
+        if let Some(i) = self.index(id) {
+            let host = host_of(&self.tabs[i].url).to_string();
+            let img = img.map(Rc::new);
+            if let Some(m) = &img {
+                if self.icons.len() > 200 {
+                    self.icons.clear();
+                }
+                self.icons.insert(host.clone(), m.clone());
+            }
+            // Simpan logo situs agar bookmark tetap berlogo setelah Madify dibuka ulang.
+            if !self.private && !bytes.is_empty() {
+                if self.marks.iter().any(|b| host_of(&b.url) == host) {
+                    let _ = std::fs::write(store::icon_file(&self.dir, &host), &bytes);
+                }
+                if self.fav_bytes.len() > 60 {
+                    self.fav_bytes.clear();
+                }
+                self.fav_bytes.insert(host, bytes);
+            }
+            self.tabs[i].icon = img;
+        }
+    }
+
+    pub(crate) fn on_audio(&mut self, id: u64, on: bool) {
+        if let Some(i) = self.index(id) {
+            self.tabs[i].audio = on;
+            self.tabs[i].seen = Instant::now();
+        }
+    }
+
+    pub(crate) fn on_page_fullscreen(&mut self, id: u64, on: bool) {
+        if self.tabs[self.active].id == id {
+            self.page_full = on;
+        }
+    }
+
+    pub(crate) fn on_open_tab(&mut self, id: u64, u: String) {
+        // Tautan dari Tab Bara tetap di Tab Bara, dengan sisa waktu yang sama.
+        let burn = self.index(id).and_then(|i| self.tabs[i].burn);
+        self.open_with(&u, burn);
+    }
+
+    pub(crate) fn on_close_tab(&mut self, id: u64) {
+        if let Some(i) = self.index(id) {
+            self.close(i, false);
+        }
+    }
+
+    pub(crate) fn on_force_close(&mut self, id: u64) {
+        if let Some(i) = self.index(id) {
+            self.close(i, true);
+        }
+    }
+
+    pub(crate) fn on_close_others(&mut self, id: u64) {
+        if let Some(i) = self.index(id) {
+            self.activate(i);
+            // Tab yang sedang mengunduh tidak ikut ditutup.
+            let mut closed: Vec<(String, String)> = self.tabs.iter()
+                .filter(|t| t.id != id && t.downloads == 0 && t.page == Page::Web && t.burn.is_none())
+                .map(|t| (t.url.clone(), t.title.clone())).collect();
+            // Tumpukan: yang paling kanan di daftar tab dibuka kembali lebih dulu.
+            closed.reverse();
+            for c in closed {
+                self.closed.push(c);
+                if self.closed.len() > 25 {
+                    self.closed.remove(0);
+                }
+            }
+            self.tabs.retain(|t| t.id == id || t.downloads > 0);
+            self.active = self.index(id).unwrap_or(0);
+        }
+    }
+
+    pub(crate) fn on_duplicate(&mut self, id: u64) {
+        if let Some(i) = self.index(id) {
+            let t = &self.tabs[i];
+            let u = t.page.info().map_or(t.url.clone(), |p| p.1.into());
+            let burn = t.burn;
+            self.open_with(&u, burn);
+        }
+    }
+
+    pub(crate) fn on_mute(&mut self, id: u64) {
+        if let Some(i) = self.index(id) {
+            let t = &mut self.tabs[i];
+            t.muted = !t.muted;
+            if let Some(v) = &t.view {
+                v.mute(t.muted);
+            }
+        }
+    }
+
+    pub(crate) fn on_group_menu(&mut self, id: u64) {
+        if self.index(id).is_some() {
+            self.modals.push(Modal::GroupMenu(id));
+        }
+    }
+
+    pub(crate) fn on_pin(&mut self, id: u64) {
+        if let Some(i) = self.index(id) {
+            self.tabs[i].pinned = !self.tabs[i].pinned;
+            if self.tabs[i].pinned {
+                self.tabs[i].group = 0;
+            }
+            self.reorder();
+            self.save_all();
+        }
+    }
+
+    pub(crate) fn on_group(&mut self, id: u64, g: u8) {
+        if let Some(i) = self.index(id) {
+            self.tabs[i].group = if self.tabs[i].group == g { 0 } else { g };
+            if self.tabs[i].group != 0 {
+                self.tabs[i].pinned = false;
+            }
+            self.reorder();
+            self.save_all();
+        }
+    }
+
+    pub(crate) fn on_new_group(&mut self, id: u64) {
+        if let Some(i) = self.index(id) {
+            let color = (self.groups.len() % 6) as u8 + 1;
+            let name = trf("Grup {}", &[&(self.groups.len() + 1)]);
+            self.groups.push(store::Group { color, name, collapsed: false });
+            self.tabs[i].group = self.groups.len() as u8;
+            self.tabs[i].pinned = false;
+            self.reorder();
+            self.save_all();
+        }
+    }
+
+    pub(crate) fn on_recolor(&mut self, g: u8, c: u8) {
+        if let Some(info) = self.groups.get_mut(g as usize - 1) {
+            info.color = c;
+            self.save_all();
+        }
+    }
+
+    pub(crate) fn on_collapse(&mut self, g: u8) -> Option<bool> {
+        let collapsing = self.groups.get(g as usize - 1).is_some_and(|i| !i.collapsed);
+        if collapsing && self.tabs[self.active].group == g {
+            match (0..self.tabs.len()).find(|&j| self.tabs[j].group != g) {
+                Some(j) => self.activate(j),
+                None => return None,
+            }
+        }
+        if let Some(info) = self.groups.get_mut(g as usize - 1) {
+            info.collapsed = collapsing;
+            self.save_all();
+        }
+        Some(true)
+    }
+
+    pub(crate) fn on_pip(&mut self, id: u64, on: bool, off: bool) {
+        if let Some(i) = self.index(id) {
+            self.tabs[i].pip = on;
+        }
+        if !on && !off {
+            self.modals.push(Modal::Msg(tr("Tidak ada video yang bisa dipindah di halaman ini. Putar videonya dulu, lalu coba lagi.").into()));
+        }
+    }
+
+    pub(crate) fn on_dl_new(&mut self, id: u64, op: ICoreWebView2DownloadOperation) {
+        self.dl_new(id, op);
+        // Tautan unduhan bukan halaman: alamat kembali ke halaman yang sedang tampil.
+        if let Some(i) = self.index(id) {
+            let src = self.tabs[i].view.as_ref().map(|v| v.source()).unwrap_or_default();
+            if src.starts_with("http") || src.starts_with("file") {
+                self.tabs[i].url = src;
+            } else {
+                self.tabs[i].page = Page::Downloads;
+            }
+        }
+    }
+
+    pub(crate) fn on_dl_tick(&mut self) -> bool {
+        self.dl_poll();
+        !self.minimized
+    }
 }
