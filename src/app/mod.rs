@@ -482,12 +482,16 @@ mod updates;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(crate) use commands::{key_to_cmd, map_key};
+pub(crate) use commands::key_to_cmd;
+#[cfg(test)]
+pub(crate) use commands::map_key;
 pub(crate) use layout::{Colors, Fonts, NOTICE, colors};
 pub(crate) use modal::{date, run_modal, when, win_text};
+#[cfg(test)]
 pub(crate) use nav::{
     completion_decision, decide_completion_off, enter_target, inline_completion,
     key_counts_as_typing, suffix_still_selected,
 };
+#[cfg(test)]
 pub(crate) use sleep::{SleepAction, SleepPolicy, burn_due, keep_wallpaper};
 pub(crate) use tabs::{Page, Tab};
