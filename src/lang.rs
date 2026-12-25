@@ -88,7 +88,7 @@ mod tests {
     /// Setiap teks yang dilewatkan ke tr/trf di kode harus ada di kamus.
     #[test]
     fn semua_kunci_ada() {
-        for src in [include_str!("app/mod.rs"), include_str!("ui.rs"), include_str!("ui/menu.rs"), include_str!("ui/home.rs"), include_str!("ui/settings.rs"), include_str!("ui/list.rs"), include_str!("ui/chrome.rs"), include_str!("ui/widgets.rs"), include_str!("services/dl.rs"), include_str!("services/intro.rs"), include_str!("../setup/src/main.rs")] {
+        for src in [include_str!("app/mod.rs"), include_str!("ui.rs"), include_str!("ui/menu.rs"), include_str!("ui/menu_paint.rs"), include_str!("ui/home.rs"), include_str!("ui/settings.rs"), include_str!("ui/list.rs"), include_str!("ui/chrome.rs"), include_str!("ui/widgets.rs"), include_str!("services/dl.rs"), include_str!("services/intro.rs"), include_str!("../setup/src/main.rs")] {
             for part in src.split("tr(\"").skip(1).chain(src.split("trf(\"").skip(1)) {
                 let key = part.split('"').next().unwrap_or("").replace("\\u{", "");
                 assert!(table().contains_key(key.as_str()), "belum diterjemahkan: {key}");

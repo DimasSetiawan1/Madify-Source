@@ -3,6 +3,7 @@
 use crate::app::*;
 
 mod menu;
+mod menu_paint;
 mod home;
 mod settings;
 mod list;
