@@ -407,3 +407,15 @@
         let tabs3 = vec![bar(1, Some(now + Duration::from_secs(30)), 0), bar(2, None, 0)];
         assert_eq!(burn_due(&tabs3, now), None);
     }
+
+    /// Halaman internal mulai di bawah chrome, bukan di tepi atas bingkai.
+    #[test]
+    pub(crate) fn panel_halaman_mulai_di_bawah_chrome() {
+        let a = app();
+        let f = a.frame_box(1920, 1128);
+        let p = a.page_panel(&f, 172);
+        assert!(p.top > f.top);
+        assert_eq!(p.top, 172 + a.s(GAP));
+        assert_eq!(p.left, f.left + a.s(EDGE + GAP));
+        assert_eq!(p.right, f.right - a.s(EDGE + GAP));
+    }

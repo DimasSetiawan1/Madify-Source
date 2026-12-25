@@ -148,6 +148,17 @@ impl App {
         p.x >= 0 && p.x < self.content.left && p.y >= self.content.top
     }
 
+    /// Area halaman di dalam bingkai konten, mulai di bawah chrome.
+    pub(crate) fn page_panel(&self, f: &RECT, top: i32) -> RECT {
+        let inset = self.s(EDGE + GAP);
+        RECT {
+            left: f.left + inset,
+            top: (top + self.s(GAP)).max(f.top + inset),
+            right: f.right - inset,
+            bottom: f.bottom - inset,
+        }
+    }
+
     pub(crate) fn sync(&mut self) {
         self.apply_fullscreen();
         FULL.set(self.user_full);
@@ -161,13 +172,7 @@ impl App {
         // mulai persis di bawah chrome (`chrome_h`) supaya toolbar tidak tertutup WebView2 —
         // chrome digambar di atas bitmap yang hanya setinggi `chrome_h`.
         let f = self.frame_box(r.right, r.bottom);
-        let inset = self.s(EDGE + GAP);
-        let web_area = RECT {
-            left: f.left + inset,
-            top: (top + self.s(GAP)).max(f.top + inset),
-            right: f.right - inset,
-            bottom: f.bottom - inset,
-        };
+        let web_area = self.page_panel(&f, top);
         let resized = web_area != self.web || content != self.content && !self.minimized;
         if resized {
             self.content = content;

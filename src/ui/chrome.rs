@@ -19,11 +19,13 @@ impl App {
         let base = self.frame_col(k);
         let rad = self.rs(R_FRAME);
         let f = self.frame_box(w, buf.h);
-        c.fill(&rect(0, 0, w, h), base);
-        // Bingkai konten: isi `content` dengan sudut membulat; sudut di luar busurnya ditutup
-        // warna bingkai supaya tepinya anti-ali di atas latar bingkai.
-        c.round(&f, rad, op(k.content));
-        c.corners(&f, rad, base);
+        if buf.h <= h {
+            c.fill(&rect(0, 0, w, h), base);
+            // Bingkai konten: isi `content` dengan sudut membulat; sudut di luar busurnya ditutup
+            // warna bingkai supaya tepinya anti-ali di atas latar bingkai.
+            c.round(&f, rad, op(k.content));
+            c.corners(&f, rad, base);
+        }
 
         // kartu pemberitahuan versi baru
         if let Some(v) = self.update.news.as_ref().map(|n| n.version.clone()) {
@@ -270,13 +272,6 @@ impl App {
         } else if page == Page::Web && self.tabs[self.active].err.is_none() && self.set.bookmark_bar && !self.marks.is_empty() {
             // bar bookmark: tepi bawah bingkai
             c.fill(&rect(f.left, h - 1, f.right - f.left, 1), k.line);
-        }
-        // Sisa tinggi di bawah bingkai (bar bookmark, pemberitahuan, atau halaman yang belum tampil)
-        // tetap bingkai, dan sudut bawah bingkai ditutup supaya tampak membulat.
-        if f.bottom > h {
-            c.fill(&rect(0, h, w, f.bottom - h), base);
-            c.mask(&f, rad, base);
-            c.border_bottom(&f, self.s(6), op(k.line));
         }
     }
     /// Garis tepi atas bingkai konten dan sudut atasnya. Dipanggil sebelum tab digambar supaya

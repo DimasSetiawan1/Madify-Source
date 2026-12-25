@@ -346,13 +346,27 @@ impl App {
             self.scroll_max = 0;
             // Halaman selalu digambar mulai dari kiri nol, lalu digeser ke kanan bar tab samping.
             let real = self.content;
+            let k = self.col();
+            let base = self.frame_col(k);
+            let rad = self.rs(R_FRAME);
+            let backdrop = |surface: &Surface, frame: &RECT| {
+                let c = Canvas::new(surface.dc);
+                c.fill(&rect(0, 0, surface.w, surface.h), base);
+                c.round(frame, rad, op(k.content));
+                c.corners(frame, rad, base);
+            };
+            let outer = self.frame_box(real.right, r.bottom);
+            backdrop(&buf, &outer);
             let mut part = (side > 0).then(|| Self::reuse_surface(&mut self.side_frame, dc, real.right - side, h));
             let whole = &buf;
             let buf = part.as_ref().unwrap_or(whole);
             self.content = RECT { left: 0, right: real.right - side, ..real };
-            // Bingkai konten jendela untuk halaman selebar ini (dipakai halaman untuk tata letak).
-            let f = self.frame_box(real.right, r.bottom);
-            self.panel = inset(&f, self.s(EDGE + GAP));
+            // Bingkai konten halaman selebar ini; bagian atas halaman mulai di bawah chrome.
+            let f = self.frame_box(buf.w, r.bottom);
+            self.panel = self.page_panel(&f, top);
+            if side > 0 {
+                backdrop(buf, &f);
+            }
             match self.tabs[self.active].page {
                 Page::Home => self.paint_home(buf),
                 Page::Settings => self.paint_settings(buf),
@@ -372,20 +386,13 @@ impl App {
                 }
                 _ => self.paint_list(buf),
             }
+            buf.border_bottom(&f, self.s(6), op(k.line));
             self.content = real;
-            self.panel = real;
+            self.panel = self.web;
             if let Some(p) = part.take() {
                 self.hits.iter_mut().for_each(|(r, _)| (r.left, r.right) = (r.left + side, r.right + side));
                 p.copy_to(whole.dc, side, 0);
                 self.side_frame = Some(p);
-            }
-            if side > 0 {
-                // Pinggir kiri area kanvas tetap bingkai supaya sudut bingkai konten yang membulat
-                // tidak tertutup isi halaman.
-                let k = self.col();
-                let base = self.frame_col(k);
-                let x = self.panel.left;
-                whole.shade(&rect(x, 0, r.right - x, h), 0xff00_0000 | base);
             }
         }
         if top > 0 {
