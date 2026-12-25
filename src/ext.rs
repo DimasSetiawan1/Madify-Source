@@ -1,24 +1,24 @@
 //! Ekstensi di aplikasi: daftar, tombol di toolbar, jendela kecil, dan halaman Ekstensi.
-use super::ui::*;
-use super::*;
+use crate::ui::*;
+use crate::app::*;
 use crate::crx::{self, Info};
 use crate::engine::POP_ID;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 
-fn yes() -> bool {
+pub(crate) fn yes() -> bool {
     true
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct Saved {
-    id: String,
-    on: bool,
+pub(crate) struct Saved {
+    pub(crate) id: String,
+    pub(crate) on: bool,
     /// Sudah dihapus pengguna, tetapi mesin web belum sempat melepasnya.
     #[serde(default)]
-    gone: bool,
+    pub(crate) gone: bool,
     /// Ikonnya tampil di toolbar atas. Ekstensi lama (tanpa field ini) ikut tampil.
     #[serde(default = "yes")]
-    pin: bool,
+    pub(crate) pin: bool,
 }
 
 pub struct Ext {
@@ -27,16 +27,16 @@ pub struct Ext {
     pub(super) gone: bool,
     pub(super) pin: bool,
     pub(super) info: Info,
-    icon: Option<Image>,
+    pub(crate) icon: Option<Image>,
 }
 
 /// Jendela kecil milik tombol ekstensi.
 pub struct ExtPop {
-    hwnd: HWND,
-    url: String,
-    view: Option<View>,
-    right: i32,
-    top: i32,
+    pub(crate) hwnd: HWND,
+    pub(crate) url: String,
+    pub(crate) view: Option<View>,
+    pub(crate) right: i32,
+    pub(crate) top: i32,
 }
 
 pub(super) struct State {
@@ -76,7 +76,7 @@ pub(super) const PIN: u8 = 8;
 
 /// Jalankan pekerjaan ekstensi di utas pemanggil; paniknya ditangkap dan diubah menjadi
 /// pesan gagal supaya `ext_busy` tidak pernah terkunci selamanya.
-fn run_job(f: impl FnOnce() -> Option<crx::Msg>) -> Option<crx::Msg> {
+pub(crate) fn run_job(f: impl FnOnce() -> Option<crx::Msg>) -> Option<crx::Msg> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
         .unwrap_or_else(|_| Some(crx::Msg::Failed(String::from("terjadi kesalahan"))))
 }
@@ -98,19 +98,19 @@ impl App {
         }
     }
 
-    fn push_ext(&mut self, id: String, on: bool, gone: bool, pin: bool, info: Info) {
+    pub(crate) fn push_ext(&mut self, id: String, on: bool, gone: bool, pin: bool, info: Info) {
         let icon = info.icon.as_deref().and_then(Image::from_file);
         self.extension.exts.retain(|e| e.id != id);
         self.extension.exts.push(Ext { id, on, gone, pin, info, icon });
     }
 
-    fn save_exts(&mut self) {
+    pub(crate) fn save_exts(&mut self) {
         let v: Vec<Saved> = self.extension.exts.iter().map(|e| Saved { id: e.id.clone(), on: e.on, gone: e.gone, pin: e.pin }).collect();
         Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "ekstensi.json", &v);
     }
 
     /// Yang terpasang, dengan nomor urutnya di daftar.
-    fn live_exts(&self) -> impl Iterator<Item = (usize, &Ext)> {
+    pub(crate) fn live_exts(&self) -> impl Iterator<Item = (usize, &Ext)> {
         self.extension.exts.iter().enumerate().filter(|(_, e)| !e.gone)
     }
 
@@ -123,7 +123,7 @@ impl App {
         v.sync_exts(self.extension.exts.iter().map(|e| (e.id.clone(), crx::folder(&self.dir, &e.id), e.on, e.gone)).collect());
     }
 
-    fn ext_job(&mut self, f: impl FnOnce() -> Option<crx::Msg> + Send + 'static) {
+    pub(crate) fn ext_job(&mut self, f: impl FnOnce() -> Option<crx::Msg> + Send + 'static) {
         let (tx, hwnd) = (self.extension.tx.clone(), self.hwnd.0 as isize);
         std::thread::spawn(move || {
             // Panik di utas pekerja tidak boleh membuat `ext_busy` terkunci selamanya:
@@ -299,7 +299,7 @@ impl App {
         }
     }
 
-    fn open_ext(&mut self, id: &str) {
+    pub(crate) fn open_ext(&mut self, id: &str) {
         let Some(e) = self.extension.exts.iter().find(|e| e.id == id && !e.gone) else { return };
         let page = if e.info.popup.is_empty() { &e.info.options } else { &e.info.popup };
         if page.is_empty() || !e.on {
@@ -349,7 +349,7 @@ impl App {
     }
 
     /// Sesuaikan jendela dengan isi halamannya, dengan batas yang sama seperti Chrome.
-    fn size_ext(&mut self, w: i32, h: i32) {
+    pub(crate) fn size_ext(&mut self, w: i32, h: i32) {
         let (w, h) = (self.s(w.clamp(240, 800)), self.s(h.clamp(80, 600)));
         let Some(p) = &self.extension.pop else { return };
         let left = unsafe {
@@ -480,17 +480,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crx::{self, Info};
 
     /// B7: panik di pekerjaan ekstensi tidak boleh membuat `ext_busy` terkunci;
     /// kegagalannya harus datang sebagai pesan gagal yang membersihkannya.
     #[test]
-    fn panik_jadi_pesan_gagal() {
+    pub(crate) fn panik_jadi_pesan_gagal() {
         let m = run_job(|| -> Option<crx::Msg> { panic!("meledak") });
         assert!(matches!(m, Some(crx::Msg::Failed(s)) if s == "terjadi kesalahan"));
     }
 
     #[test]
-    fn pekerjaan_normal_tetap_lewat() {
+    pub(crate) fn pekerjaan_normal_tetap_lewat() {
         assert!(run_job(|| None).is_none());
         let m = run_job(|| Some(crx::Msg::Failed(String::from("x"))));
         assert!(matches!(m, Some(crx::Msg::Failed(s)) if s == "x"));
@@ -500,10 +501,10 @@ mod tests {
     /// membuka halaman Ekstensi alih-alih memasang ulang, dan paket yang berkasnya belum
     /// ada tidak membuat `ext_busy` terkunci.
     #[test]
-    fn tangkap_crx_membuka_halaman_ekstensi() {
-        let mut a = super::super::tests::app();
+    pub(crate) fn tangkap_crx_membuka_halaman_ekstensi() {
+        let mut a = crate::app::tests::app();
         let id = "ddkjiahejlhfcafbddmgiahcphecmpfh";
-        a.tabs.push(super::super::tests::tab(1, "https://a.test/"));
+        a.tabs.push(crate::app::tests::tab(1, "https://a.test/"));
         a.extension.exts.push(Ext { id: id.into(), on: true, gone: false, pin: false, info: Info::default(), icon: None });
         a.crx_download(id.into());
         // Tidak diunduh ulang: `ext_busy` tetap kosong dan unduhan tidak hilang ke halaman Unduhan.
@@ -515,8 +516,8 @@ mod tests {
 
     /// Paket yang belum ada berkasnya tidak boleh membuat `ext_busy` terkunci selamanya.
     #[test]
-    fn tangkap_crx_berkas_hilang_jadi_pesan_gagal() {
-        let mut a = super::super::tests::app();
+    pub(crate) fn tangkap_crx_berkas_hilang_jadi_pesan_gagal() {
+        let mut a = crate::app::tests::app();
         a.crx_download("ddkjiahejlhfcafbddmgiahcphecmpfh".into());
         assert!(a.extension.busy.is_some());
         // Pekerjaan di thread lain akan mengirim pesan gagal; `ext_msg` yang membersihkannya.

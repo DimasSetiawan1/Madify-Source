@@ -1,9 +1,9 @@
 //! Beranda: wallpaper, jam, kotak pencarian, pintasan, dan pilihan tema sampul.
-use super::*;
+use crate::ui::*;
 
 impl App {
     /// Kunci wallpaper; Kawah Hidup ikut berubah bersama memori dan jam.
-    fn wall_key(&self) -> String {
+    pub(crate) fn wall_key(&self) -> String {
         if self.set.wallpaper == "tema:0" && self.set.live_wall {
             let hour = unsafe { GetLocalTime() }.wHour;
             return format!("tema:0|{}|{}", self.lava, scene::phase(hour));

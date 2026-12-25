@@ -1,23 +1,15 @@
 //! Semua yang terlihat: toolbar, home page, pengaturan, daftar, menu, dan dialog.
 //! Tidak ada widget bawaan Windows di sini kecuali kotak ketik alamat.
-use super::*;
+use crate::app::*;
 
-#[path = "ui_menu.rs"]
-mod ui_menu;
+mod menu;
+mod home;
+mod settings;
+mod list;
+mod chrome;
+pub mod tokens;
 
-#[path = "ui_home.rs"]
-mod ui_home;
-
-#[path = "ui_settings.rs"]
-mod ui_settings;
-
-#[path = "ui_list.rs"]
-mod ui_list;
-
-#[path = "ui_chrome.rs"]
-mod ui_chrome;
-
-/// Token desain (warna, radius, jarak) ada di `ui_tokens.rs`, tersedia lewat `super::*`.
+/// Token desain (warna, radius, jarak) ada di `ui/tokens.rs`, tersedia lewat `super::*`.
 
 /// Warna aksen polos (satu warna) untuk teks dan ikon aktif.
 pub fn accent_of(dark: bool, theme: usize) -> u32 {
@@ -53,7 +45,7 @@ pub const DNS: [(&str, &str, &str); 8] = [
     ("Alamat sendiri", "", ""),
 ];
 
-const SECTIONS: [(&str, &str, &str); 9] = [
+pub(crate) const SECTIONS: [(&str, &str, &str); 9] = [
     ("Tampilan", "Wallpaper, warna, dan tema", "\u{E790}"),
     ("Khas Madify", "Fitur yang lahir di Madify", "\u{ECAD}"),
     ("Performa", "Memori dan tab yang tidur", "\u{EC4A}"),
@@ -66,26 +58,26 @@ const SECTIONS: [(&str, &str, &str); 9] = [
 ];
 
 // Kunci pengaturan yang dibawa Hit::Set.
-const WALL: u8 = 0;
-const ACCENT: u8 = 1;
-const MODE: u8 = 2;
-const SLEEP: u8 = 3;
-const DISCARD: u8 = 4;
+pub(crate) const WALL: u8 = 0;
+pub(crate) const ACCENT: u8 = 1;
+pub(crate) const MODE: u8 = 2;
+pub(crate) const SLEEP: u8 = 3;
+pub(crate) const DISCARD: u8 = 4;
 pub(super) const ENGINE: u8 = 5;
-const TOGGLE: u8 = 6;
-const BUTTON: u8 = 7;
-const LIMIT: u8 = 8;
-const BURN: u8 = 9;
+pub(crate) const TOGGLE: u8 = 6;
+pub(crate) const BUTTON: u8 = 7;
+pub(crate) const LIMIT: u8 = 8;
+pub(crate) const BURN: u8 = 9;
 pub(super) const LANG: u8 = 10;
-const DNSKEY: u8 = 11;
+pub(crate) const DNSKEY: u8 = 11;
 
-const SLEEPS: [u64; 4] = [15, 30, 60, 300];
-const DISCARDS: [u64; 4] = [0, 5, 15, 30];
-const LIMITS: [u64; 4] = [0, 500, 800, 1500];
-const BURNS: [u64; 4] = [5, 10, 30, 60];
+pub(crate) const SLEEPS: [u64; 4] = [15, 30, 60, 300];
+pub(crate) const DISCARDS: [u64; 4] = [0, 5, 15, 30];
+pub(crate) const LIMITS: [u64; 4] = [0, 500, 800, 1500];
+pub(crate) const BURNS: [u64; 4] = [5, 10, 30, 60];
 
 #[derive(Clone, Copy, PartialEq)]
-enum Look {
+pub(crate) enum Look {
     Row,
     /// Pita bergradasi di puncak menu utama.
     Banner,
@@ -96,15 +88,15 @@ enum Look {
 }
 
 pub struct Item {
-    look: Look,
-    glyph: &'static str,
-    text: String,
-    key: &'static str,
-    on: bool,
-    ev: Option<Ev>,
+    pub(crate) look: Look,
+    pub(crate) glyph: &'static str,
+    pub(crate) text: String,
+    pub(crate) key: &'static str,
+    pub(crate) on: bool,
+    pub(crate) ev: Option<Ev>,
 }
 
-enum Kind {
+pub(crate) enum Kind {
     Menu(Vec<Item>),
     /// Teks, label tombol utama, aksi, dan apakah ada tombol Batal.
     Ask(String, &'static str, Option<Ev>, bool),
@@ -115,12 +107,12 @@ enum Kind {
 }
 
 pub struct Pop {
-    kind: Kind,
-    sel: i32,
-    tag: u8,
-    w: i32,
-    h: i32,
-    fit: f32,
+    pub(crate) kind: Kind,
+    pub(crate) sel: i32,
+    pub(crate) tag: u8,
+    pub(crate) w: i32,
+    pub(crate) h: i32,
+    pub(crate) fit: f32,
 }
 
 pub fn lerp(a: u32, b: u32, t: f32) -> u32 {
@@ -135,7 +127,7 @@ pub(super) const fn op(c: u32) -> u32 {
     0xff00_0000 | c
 }
 
-// ---- token desain (warna, radius, jarak) ada di ui_tokens.rs; submodul memakainya lewat super::* ----
+// ---- token desain (warna, radius, jarak) ada di ui/tokens.rs; submodul memakainya lewat super::* ----
 
 pub(super) fn inset(r: &RECT, d: i32) -> RECT {
     RECT { left: r.left + d, top: r.top + d, right: r.right - d, bottom: r.bottom - d }
@@ -161,7 +153,7 @@ impl App {
 
     // ---- animasi ----
 
-    fn toggles(&self) -> [bool; 6] {
+    pub(crate) fn toggles(&self) -> [bool; 6] {
         [self.set.adblock, self.set.bookmark_bar, self.set.restore, self.set.live_wall, self.set.updates, self.set.side_tabs]
     }
 
@@ -204,7 +196,7 @@ impl App {
     // ---- komponen ----
 
     /// X awal isi toolbar: tepi kiri bingkai konten ditambah jarak.
-    fn nav_x(&self) -> i32 {
+    pub(crate) fn nav_x(&self) -> i32 {
         let s = |v: i32| self.s(v);
         if self.set.side_tabs { s(TAB_H + EDGE + GAP) } else { s(EDGE + EDGE + GAP) }
     }
@@ -271,7 +263,7 @@ impl App {
     /// Ikon satu ekstensi tersemat di toolbar: latar saat disorot, lalu ikon aslinya.
     pub(super) fn paint_ext_pin(&mut self, c: &Canvas, r: RECT, i: usize, on: bool) {
         let k = self.col();
-        let hit = Hit::Ext(i, super::ext::OPEN);
+        let hit = Hit::Ext(i, crate::ext::OPEN);
         let g = self.glow(hit);
         if g > 0.0 {
             let press = if self.pressed == Some(hit) { self.s(2) } else { 0 };
@@ -403,7 +395,7 @@ impl App {
 
     /// Ambil surface dari cache bila ukurannya sama, buat baru bila berbeda.
     /// Menghindari CreateCompatibleBitmap/DeleteObject setiap frame.
-    fn reuse_surface(cache: &mut Option<Surface>, dc: HDC, w: i32, h: i32) -> Surface {
+    pub(crate) fn reuse_surface(cache: &mut Option<Surface>, dc: HDC, w: i32, h: i32) -> Surface {
         match cache.take() {
             Some(s) if s.w == w && s.h == h => s,
             _ => Surface::new(dc, w, h),

@@ -3,46 +3,39 @@
 //! Aturan penting: semua kejadian masuk antrean dan diproses satu per satu di `drain`.
 //! Menu dan dialog (yang memutar message loop sendiri) dijalankan sebagai `Modal`
 //! setelah pinjaman `APP` dilepas, sehingga tidak ada pinjaman ganda.
-use crate::engine::{self, Env, View};
-use crate::gfx::*;
-use crate::google::Account;
-use crate::lang::{self, tr, trf};
-use crate::update;
-use crate::scene;
-use crate::store::{self, *};
-use crate::gfx_tokens::*;
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
-use std::rc::Rc;
-use std::time::{Duration, Instant};
-use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Controller, ICoreWebView2DownloadOperation};
-use windows::core::{w, HSTRING};
-use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-use windows::Win32::UI::Controls::SetWindowTheme;
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::*;
+pub(crate) use crate::engine::{self, Env, View};
+pub(crate) use crate::gfx::*;
+pub(crate) use crate::google::Account;
+pub(crate) use crate::lang::{self, tr, trf};
+pub(crate) use crate::update;
+pub(crate) use crate::scene;
+pub(crate) use crate::store::{self, *};
+pub(crate) use crate::gfx_tokens::*;
+pub(crate) use std::cell::{Cell, RefCell};
+pub(crate) use std::collections::{HashMap, VecDeque};
+pub(crate) use std::path::PathBuf;
+pub(crate) use std::rc::Rc;
+pub(crate) use std::time::{Duration, Instant};
+pub(crate) use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Controller, ICoreWebView2DownloadOperation};
+pub(crate) use windows::core::{w, HSTRING};
+pub(crate) use windows::Win32::Foundation::*;
+pub(crate) use windows::Win32::Graphics::Gdi::*;
+pub(crate) use windows::Win32::System::SystemInformation::GetLocalTime;
+pub(crate) use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+pub(crate) use windows::Win32::UI::Controls::SetWindowTheme;
+pub(crate) use windows::Win32::UI::Input::KeyboardAndMouse::*;
+pub(crate) use windows::Win32::UI::WindowsAndMessaging::*;
 
-#[path = "dl.rs"]
-mod dl;
-#[path = "ext.rs"]
-mod ext;
-#[path = "intro.rs"]
-mod intro;
-#[path = "ui.rs"]
-mod ui;
+use crate::{dl, ext, intro, ui};
 
 thread_local! {
     pub static APP: RefCell<Option<App>> = const { RefCell::new(None) };
-    static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
+    pub(crate) static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     pub static MAIN: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     /// Benar selama teks kotak alamat diubah oleh program, bukan pengguna.
     pub static SETTING_TEXT: Cell<bool> = const { Cell::new(false) };
     /// Layar penuh sedang aktif, jadi Esc berarti keluar darinya.
-    static FULL: Cell<bool> = const { Cell::new(false) };
+    pub(crate) static FULL: Cell<bool> = const { Cell::new(false) };
     /// Warna teks, latar, dan kuas kotak alamat. Terpisah dari `APP` karena Windows
     /// memintanya juga saat `APP` sedang dipinjam (kalau gagal, kotaknya jadi putih).
     pub static EDIT_COLORS: Cell<(COLORREF, COLORREF, HBRUSH)> =
@@ -58,7 +51,7 @@ pub const WM_LOGIN: u32 = WM_APP + 3;
 pub const WM_UPDATE: u32 = WM_APP + 4;
 /// Dikirim thread ekstensi saat unduhannya selesai.
 pub const WM_EXT: u32 = WM_APP + 5;
-type Painted = (String, i32, i32, Vec<u32>);
+pub(crate) type Painted = (String, i32, i32, Vec<u32>);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cmd {
@@ -200,13 +193,13 @@ pub enum Modal {
     Destroy,
 }
 
-fn inline_completion(input: &str, marks: &[Bookmark], history: &[Visit]) -> (String, String) {
+pub(crate) fn inline_completion(input: &str, marks: &[Bookmark], history: &[Visit]) -> (String, String) {
     store::host_completion(input, marks, history)
 }
 
 /// Teks yang boleh tampil di kotak alamat: `typed` + `suffix`, atau None bila
 /// saran sedang ditolak, kosong, atau `typed` memuat spasi di ujung.
-fn completion_visible(typed: &str, suffix: &str, off: bool) -> Option<String> {
+pub(crate) fn completion_visible(typed: &str, suffix: &str, off: bool) -> Option<String> {
     if off || typed.is_empty() || suffix.is_empty() || typed != typed.trim() {
         return None;
     }
@@ -214,7 +207,7 @@ fn completion_visible(typed: &str, suffix: &str, off: bool) -> Option<String> {
 }
 
 /// Apakah perubahan teks berarti pengguna mengetik (jumlah huruf bertambah)?
-fn key_counts_as_typing(prev: &str, next: &str) -> bool {
+pub(crate) fn key_counts_as_typing(prev: &str, next: &str) -> bool {
     next.chars().count() > prev.chars().count()
 }
 
@@ -223,7 +216,7 @@ fn key_counts_as_typing(prev: &str, next: &str) -> bool {
 /// `all` adalah isi kotak alamat apa adanya. Mengetik huruf baru (teks diketik
 /// bertambah) menghapus penolakan; Backspace/Delete menyusutkan `all` dan
 /// menolak saran sampai ada huruf baru.
-fn decide_completion_off(last_typed: &str, typed: &str, all: &str, prev_all: &str, off: bool) -> bool {
+pub(crate) fn decide_completion_off(last_typed: &str, typed: &str, all: &str, prev_all: &str, off: bool) -> bool {
     if key_counts_as_typing(last_typed, typed) {
         return false;
     }
@@ -236,7 +229,7 @@ fn decide_completion_off(last_typed: &str, typed: &str, all: &str, prev_all: &st
 /// Apa yang dibuka Enter: alamat saran yang disorot, atau teks yang terlihat di
 /// kotak alamat apa adanya (termasuk akhiran saran yang terseleksi).
 /// `selected` adalah URL saran yang sedang disorot panah, bila ada.
-fn enter_target(visible: &str, selected: Option<&str>) -> String {
+pub(crate) fn enter_target(visible: &str, selected: Option<&str>) -> String {
     match selected {
         Some(u) if !u.is_empty() => u.to_string(),
         _ => visible.to_string(),
@@ -248,7 +241,7 @@ fn enter_target(visible: &str, selected: Option<&str>) -> String {
 /// `sel` rentang terseleksi (awal, akhir) dalam satuan UTF-16, dan `target` teks
 /// saran lengkap. Akhiran dianggap masih terseleksi bila seleksi menutup dari
 /// akhir teks ketikan sampai ujung teks saran.
-fn suffix_still_selected(all: &str, sel: Option<(u32, u32)>, target: &str) -> bool {
+pub(crate) fn suffix_still_selected(all: &str, sel: Option<(u32, u32)>, target: &str) -> bool {
     if target.is_empty() {
         return false;
     }
@@ -263,7 +256,7 @@ fn suffix_still_selected(all: &str, sel: Option<(u32, u32)>, target: &str) -> bo
 }
 
 /// Keputusan menampilkan saran: (teks terlihat, akhiran terseleksi).
-fn completion_decision(typed: &str, marks: &[Bookmark], history: &[Visit], off: bool) -> Option<(String, String)> {
+pub(crate) fn completion_decision(typed: &str, marks: &[Bookmark], history: &[Visit], off: bool) -> Option<(String, String)> {
     if off {
         return None;
     }
@@ -280,7 +273,7 @@ fn completion_decision(typed: &str, marks: &[Bookmark], history: &[Visit], off: 
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Hit {
+pub(crate) enum Hit {
     Tab(u64), TabClose(u64), TabAudio(u64), NewTab, Back, Forward, Reload, Home, Star, Menu, Omni,
     Mark(usize), Wall, Row(usize), RowDel(usize), ClearHistory, AddMark,
     Close, Max, Min, Meter, Burn, Shield, Nav(usize), Set(u8, u8), Group(u8),
@@ -288,10 +281,10 @@ enum Hit {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Page { Web, Home, History, Bookmarks, Settings, Memory, Downloads, Extensions }
+pub(crate) enum Page { Web, Home, History, Bookmarks, Settings, Memory, Downloads, Extensions }
 
 impl Page {
-    const INTERNAL: [(Page, &'static str, &'static str); 7] = [
+    pub(crate) const INTERNAL: [(Page, &'static str, &'static str); 7] = [
         (Page::Home, "madify://home", "Tab baru"),
         (Page::History, "madify://history", "Riwayat"),
         (Page::Bookmarks, "madify://bookmarks", "Bookmark"),
@@ -300,7 +293,7 @@ impl Page {
         (Page::Downloads, "madify://downloads", "Unduhan"),
         (Page::Extensions, "madify://extensions", "Ekstensi"),
     ];
-    fn from_url(u: &str) -> Page {
+    pub(crate) fn from_url(u: &str) -> Page {
         let u = u.trim_end_matches('/').to_ascii_lowercase();
         // Nama lama dari versi pra-rilis, supaya tab tersimpan tetap terbuka.
         let u = match u.as_str() {
@@ -313,45 +306,45 @@ impl Page {
         };
         Self::INTERNAL.iter().find(|p| p.1 == u).map_or(Page::Home, |p| p.0)
     }
-    fn info(self) -> Option<&'static (Page, &'static str, &'static str)> {
+    pub(crate) fn info(self) -> Option<&'static (Page, &'static str, &'static str)> {
         Self::INTERNAL.iter().find(|p| p.0 == self)
     }
 }
 
-struct Tab {
-    id: u64,
-    page: Page,
-    url: String,
-    title: String,
-    icon: Option<Rc<Image>>,
-    view: Option<View>,
-    creating: bool,
-    shown: bool,
+pub(crate) struct Tab {
+    pub(crate) id: u64,
+    pub(crate) page: Page,
+    pub(crate) url: String,
+    pub(crate) title: String,
+    pub(crate) icon: Option<Rc<Image>>,
+    pub(crate) view: Option<View>,
+    pub(crate) creating: bool,
+    pub(crate) shown: bool,
     /// Halaman gagal dibuka: judul dan keterangannya.
-    err: Option<(&'static str, &'static str)>,
-    loading: bool,
-    back: bool,
-    fwd: bool,
-    audio: bool,
-    muted: bool,
+    pub(crate) err: Option<(&'static str, &'static str)>,
+    pub(crate) loading: bool,
+    pub(crate) back: bool,
+    pub(crate) fwd: bool,
+    pub(crate) audio: bool,
+    pub(crate) muted: bool,
     /// Jumlah unduhan berjalan; diisi ulang dari daftar unduhan (lihat `sync_dls`).
-    downloads: i32,
-    seen: Instant,
+    pub(crate) downloads: i32,
+    pub(crate) seen: Instant,
     /// Videonya sedang tampil di jendela kecil, jadi tab ini tidak ditidurkan.
-    pip: bool,
+    pub(crate) pip: bool,
     /// Tab Bara: saat tab ini hangus.
-    burn: Option<Instant>,
+    pub(crate) burn: Option<Instant>,
     /// Tab disematkan: tampil ringkas di kiri dan tidak pernah ditidurkan.
-    pinned: bool,
+    pub(crate) pinned: bool,
     /// Grup warna, 0 = tanpa grup, 1..=6 = warna.
-    group: u8,
+    pub(crate) group: u8,
 }
 
 impl Tab {
-    fn can_sleep(&self) -> bool {
+    pub(crate) fn can_sleep(&self) -> bool {
         !self.shown && !self.pinned && !self.audio && !self.pip && !self.loading && self.downloads == 0 && self.view.as_ref().is_some_and(|v| !v.suspended)
     }
-    fn address(&self) -> &str {
+    pub(crate) fn address(&self) -> &str {
         match self.page.info() {
             Some((Page::Home, ..)) => "",
             Some(p) => p.1,
@@ -359,7 +352,7 @@ impl Tab {
             None => &self.url,
         }
     }
-    fn label(&self) -> &str {
+    pub(crate) fn label(&self) -> &str {
         match self.page.info() {
             Some(p) => tr(p.2),
             None if self.title.is_empty() => &self.url,
@@ -370,18 +363,18 @@ impl Tab {
 
 /// Keputusan murni untuk `tick()`: kapan tab ditidurkan (1) dan kapan view-nya dilepas (2).
 /// Tanpa menyentuh mesin, supaya bisa diuji di luar WebView2.
-struct SleepPolicy {
-    sleep: Duration,
-    drop_after: Duration,
-    discard: bool,
+pub(crate) struct SleepPolicy {
+    pub(crate) sleep: Duration,
+    pub(crate) drop_after: Duration,
+    pub(crate) discard: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SleepAction { ResetAge, Suspend, DropView }
+pub(crate) enum SleepAction { ResetAge, Suspend, DropView }
 
 impl SleepPolicy {
     /// `over` = memakai memori di atas batas, jadi tab lain ditidurkan lebih cepat.
-    fn new(set: &Settings, total: u64) -> Self {
+    pub(crate) fn new(set: &Settings, total: u64) -> Self {
         let over = set.mem_limit > 0 && total > set.mem_limit;
         let sleep_secs = if over { set.sleep_secs.min(5) } else { set.sleep_secs };
         Self { sleep: Duration::from_secs(sleep_secs), drop_after: Duration::from_secs(set.discard_min * 60), discard: set.discard_min > 0 }
@@ -390,7 +383,7 @@ impl SleepPolicy {
     /// `view` = (punya view, sedang tidur); dipisah dari `Tab` supaya bisa diuji tanpa mesin.
     /// Tab tanpa view dilewati, kecuali tab yang sedang tampil/bersuara/mengunduh/memuat:
     /// umur `seen`-nya tetap di-reset seperti kode lama.
-    fn act(&self, t: &Tab, view: (bool, bool), active: bool, idle: Duration) -> Vec<SleepAction> {
+    pub(crate) fn act(&self, t: &Tab, view: (bool, bool), active: bool, idle: Duration) -> Vec<SleepAction> {
         if t.shown || t.audio || t.pip || t.downloads > 0 || t.loading {
             return vec![SleepAction::ResetAge];
         }
@@ -410,34 +403,34 @@ impl SleepPolicy {
 }
 
 /// Indeks Tab Bara yang waktunya habis dan tidak sedang mengunduh, untuk ditutup.
-fn burn_due(tabs: &[Tab], now: Instant) -> Option<usize> {
+pub(crate) fn burn_due(tabs: &[Tab], now: Instant) -> Option<usize> {
     tabs.iter().position(|t| t.downloads == 0 && t.burn.is_some_and(|b| b <= now))
 }
 
-fn keep_wallpaper(minimized: bool, intro_showing: bool, page: Page) -> bool {
+pub(crate) fn keep_wallpaper(minimized: bool, intro_showing: bool, page: Page) -> bool {
     !minimized && (intro_showing || page == Page::Home)
 }
 
 #[derive(Clone, Copy)]
-struct Colors {
+pub(crate) struct Colors {
     /// Bilah tab di luar bingkai konten.
-    bar: u32,
+    pub(crate) bar: u32,
     /// Bingkai konten: toolbar, halaman internal, dan latar tab aktif.
-    content: u32,
-    field: u32,
-    text: u32,
-    dim: u32,
-    hover: u32,
-    page: u32,
-    line: u32,
-    press: u32,
-    faint: u32,
-    private: u32,
+    pub(crate) content: u32,
+    pub(crate) field: u32,
+    pub(crate) text: u32,
+    pub(crate) dim: u32,
+    pub(crate) hover: u32,
+    pub(crate) page: u32,
+    pub(crate) line: u32,
+    pub(crate) press: u32,
+    pub(crate) faint: u32,
+    pub(crate) private: u32,
 }
 
 /// Warna antarmuka untuk satu mode. Semua nilai berasal dari token di `ui_tokens.rs`,
 /// sehingga warna aksen (dari tema) tetap dipakai untuk sorotan dan pilihan.
-fn colors(_theme: usize, dark: bool) -> Colors {
+pub(crate) fn colors(_theme: usize, dark: bool) -> Colors {
     let p = if dark { crate::gfx_tokens::DARK } else { crate::gfx_tokens::LIGHT };
     Colors {
         bar: p.frame,
@@ -454,12 +447,12 @@ fn colors(_theme: usize, dark: bool) -> Colors {
     }
 }
 /// Tinggi kartu pemberitahuan di bawah toolbar.
-const NOTICE: i32 = 66;
+pub(crate) const NOTICE: i32 = 66;
 
-struct Fonts { ui: Font, semi: Font, title: Font, hello: Font, big: Font, bold: Font, small: Font, icon: Font, clock: Font, head: Font, tiny: Font, tab: TextGp }
+pub(crate) struct Fonts { pub(crate) ui: Font, pub(crate) semi: Font, pub(crate) title: Font, pub(crate) hello: Font, pub(crate) big: Font, pub(crate) bold: Font, pub(crate) small: Font, pub(crate) icon: Font, pub(crate) clock: Font, pub(crate) head: Font, pub(crate) tiny: Font, pub(crate) tab: TextGp }
 
 impl Fonts {
-    fn new(d: i32) -> Self {
+    pub(crate) fn new(d: i32) -> Self {
         let s = |v: i32| v * d / 96;
         // Tab aktif digambar dengan GDI+ supaya latar dan teksnya ikut bentuk lengkung.
         let semibold = w!("Segoe UI Semibold");
@@ -482,109 +475,109 @@ impl Fonts {
 }
 
 pub struct App {
-    hwnd: HWND,
+    pub(crate) hwnd: HWND,
     pub edit: HWND,
-    popup: HWND,
-    dir: PathBuf,
-    private: bool,
-    set: Settings,
-    marks: Vec<Bookmark>,
-    history: Vec<Visit>,
-    history_dirty: bool,
+    pub(crate) popup: HWND,
+    pub(crate) dir: PathBuf,
+    pub(crate) private: bool,
+    pub(crate) set: Settings,
+    pub(crate) marks: Vec<Bookmark>,
+    pub(crate) history: Vec<Visit>,
+    pub(crate) history_dirty: bool,
     /// Penulis riwayat di thread latar; None pada App uji tanpa jendela.
-    history_writer: Option<store::HistoryWriter>,
-    saved_session: String,
-    save_warned: bool,
-    env: Option<Env>,
-    env_creating: bool,
-    last_death: Option<Instant>,
-    tabs: Vec<Tab>,
-    active: usize,
-    next_id: u64,
-    closed: Vec<(String, String)>,
-    icons: HashMap<String, Rc<Image>>,
+    pub(crate) history_writer: Option<store::HistoryWriter>,
+    pub(crate) saved_session: String,
+    pub(crate) save_warned: bool,
+    pub(crate) env: Option<Env>,
+    pub(crate) env_creating: bool,
+    pub(crate) last_death: Option<Instant>,
+    pub(crate) tabs: Vec<Tab>,
+    pub(crate) active: usize,
+    pub(crate) next_id: u64,
+    pub(crate) closed: Vec<(String, String)>,
+    pub(crate) icons: HashMap<String, Rc<Image>>,
     /// Byte PNG favicon terbaru per host, untuk disimpan saat situs di-bookmark.
-    fav_bytes: HashMap<String, Vec<u8>>,
+    pub(crate) fav_bytes: HashMap<String, Vec<u8>>,
     /// Daftar grup tab (indeks = id grup - 1).
-    groups: Vec<store::Group>,
-    modals: Vec<Modal>,
-    dpi: i32,
-    fonts: Fonts,
+    pub(crate) groups: Vec<store::Group>,
+    pub(crate) modals: Vec<Modal>,
+    pub(crate) dpi: i32,
+    pub(crate) fonts: Fonts,
     pub dark: bool,
     /// Warna aksen aktif (0xRRGGBB), diperbarui dari tema di `apply_mode`.
-    accent: u32,
-    edit_brush: HBRUSH,
-    hits: Vec<(RECT, Hit)>,
-    hover: Option<Hit>,
-    pressed: Option<Hit>,
-    tab_w: i32,
-    scroll: i32,
-    typed: bool,
-    shown_url: (u64, String),
-    sugg: Vec<Bookmark>,
-    sugg_sel: i32,
-    completion: String,
-    completion_target: String,
+    pub(crate) accent: u32,
+    pub(crate) edit_brush: HBRUSH,
+    pub(crate) hits: Vec<(RECT, Hit)>,
+    pub(crate) hover: Option<Hit>,
+    pub(crate) pressed: Option<Hit>,
+    pub(crate) tab_w: i32,
+    pub(crate) scroll: i32,
+    pub(crate) typed: bool,
+    pub(crate) shown_url: (u64, String),
+    pub(crate) sugg: Vec<Bookmark>,
+    pub(crate) sugg_sel: i32,
+    pub(crate) completion: String,
+    pub(crate) completion_target: String,
     /// Saran sedang ditolak (Backspace/Delete) sampai pengguna mengetik huruf baru.
-    completion_off: bool,
+    pub(crate) completion_off: bool,
     /// Teks kotak alamat yang terakhir terlihat, untuk tahu apakah pengguna mengetik.
-    last_typed: String,
+    pub(crate) last_typed: String,
     /// Isi kotak alamat apa adanya terakhir, termasuk akhiran terseleksi.
-    last_all: String,
-    minimized: bool,
-    page_full: bool,
-    user_full: bool,
-    windowed: Option<(isize, WINDOWPLACEMENT)>,
-    wall: Option<(String, Surface)>,
+    pub(crate) last_all: String,
+    pub(crate) minimized: bool,
+    pub(crate) page_full: bool,
+    pub(crate) user_full: bool,
+    pub(crate) windowed: Option<(isize, WINDOWPLACEMENT)>,
+    pub(crate) wall: Option<(String, Surface)>,
     /// Surface gambar utama yang dipakai ulang selama ukurannya tidak berubah.
-    frame: Option<Surface>,
+    pub(crate) frame: Option<Surface>,
     /// Surface untuk bar tab samping, dipakai ulang dengan cara yang sama.
-    side_frame: Option<Surface>,
+    pub(crate) side_frame: Option<Surface>,
     /// Surface untuk bar tab samping yang digambar di atas konten.
-    bar_frame: Option<Surface>,
-    painting: Option<std::sync::mpsc::Receiver<Painted>>,
-    mem: Vec<(String, u64)>,
-    minute: u16,
-    content: RECT,
+    pub(crate) bar_frame: Option<Surface>,
+    pub(crate) painting: Option<std::sync::mpsc::Receiver<Painted>>,
+    pub(crate) mem: Vec<(String, u64)>,
+    pub(crate) minute: u16,
+    pub(crate) content: RECT,
     /// Area isi halaman di dalam bingkai konten (tanpa garis tepi dan napas `GAP`).
-    panel: RECT,
+    pub(crate) panel: RECT,
     /// Area halaman web (WebView2) di dalam bingkai konten.
-    web: RECT,
-    menu: HWND,
-    pop: Option<ui::Pop>,
-    pop_closed: Option<(u8, Instant)>,
-    anim: HashMap<Hit, f32>,
+    pub(crate) web: RECT,
+    pub(crate) menu: HWND,
+    pub(crate) pop: Option<ui::Pop>,
+    pub(crate) pop_closed: Option<(u8, Instant)>,
+    pub(crate) anim: HashMap<Hit, f32>,
     /// Posisi sakelar 0..1: blokir iklan, bar bookmark, pulihkan tab, Kawah Hidup.
-    tog: [f32; 6],
-    side_scroll: i32,
+    pub(crate) tog: [f32; 6],
+    pub(crate) side_scroll: i32,
     /// Lebar tombol "Pasang di Madify" di kotak alamat.
-    offer_w: i32,
+    pub(crate) offer_w: i32,
     /// Tab yang terakhir dipastikan terlihat di bar samping.
-    side_seen: u64,
-    place: Option<Place>,
-    is_default: bool,
-    spin: f32,
+    pub(crate) side_seen: u64,
+    pub(crate) place: Option<Place>,
+    pub(crate) is_default: bool,
+    pub(crate) spin: f32,
     /// Jeda timer animasi yang sedang menyala; 0 = mati.
-    anim_ms: u32,
-    section: usize,
-    scroll_max: i32,
-    thumbs: Vec<Surface>,
-    own_thumb: Option<(String, Surface)>,
+    pub(crate) anim_ms: u32,
+    pub(crate) section: usize,
+    pub(crate) scroll_max: i32,
+    pub(crate) thumbs: Vec<Surface>,
+    pub(crate) own_thumb: Option<(String, Surface)>,
     /// Memori sebelum dipadamkan, MB yang hemat (setelah diukur), waktu mulai.
-    doused: Option<(u64, Option<u64>, Instant)>,
+    pub(crate) doused: Option<(u64, Option<u64>, Instant)>,
     /// Tingkat lava Kawah Hidup, 0 sampai 4.
-    lava: i32,
+    pub(crate) lava: i32,
     /// Bar ditampilkan sementara di layar penuh karena kursor menyentuh tepi atas.
-    peek: bool,
-    timers: (bool, bool),
+    pub(crate) peek: bool,
+    pub(crate) timers: (bool, bool),
     /// State fitur unduhan (lihat dl.rs).
-    dls: dl::Dls,
-    intro: Option<intro::Intro>,
-    account: Option<Account>,
-    photo: Option<Rc<Image>>,
-    login: Option<intro::Login>,
-    update: update::State,
-    extension: ext::State,
+    pub(crate) dls: dl::Dls,
+    pub(crate) intro: Option<intro::Intro>,
+    pub(crate) account: Option<Account>,
+    pub(crate) photo: Option<Rc<Image>>,
+    pub(crate) login: Option<intro::Login>,
+    pub(crate) update: update::State,
+    pub(crate) extension: ext::State,
 }
 
 pub fn post(ev: Ev) {
@@ -625,7 +618,7 @@ pub fn key_to_cmd(vk: u16) -> Option<Cmd> {
     map_key(vk, down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU))
 }
 
-fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
+pub(crate) fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
     use Cmd::*;
     let v = VIRTUAL_KEY(vk);
     Some(match (ctrl, shift, alt) {
@@ -807,14 +800,14 @@ impl App {
         self.drive();
     }
 
-    fn s(&self, v: i32) -> i32 {
+    pub(crate) fn s(&self, v: i32) -> i32 {
         v * self.dpi / 96
     }
-    fn col(&self) -> Colors {
+    pub(crate) fn col(&self) -> Colors {
         colors(self.set.accent, self.dark)
     }
     /// Pasang tema gelap/terang sesuai pengaturan atau Windows.
-    fn apply_mode(&mut self) {
+    pub(crate) fn apply_mode(&mut self) {
         self.dark = match self.set.mode {
             1 => true,
             2 => false,
@@ -836,15 +829,15 @@ impl App {
         }
     }
     /// Memori seluruh proses, dalam MB.
-    fn mem_total(&self) -> u64 {
+    pub(crate) fn mem_total(&self) -> u64 {
         self.mem.iter().map(|m| m.1).sum::<u64>() / 1_048_576
     }
     /// Pemakaian memori terhadap batas, 0 sampai 1.
-    fn heat(&self) -> f32 {
+    pub(crate) fn heat(&self) -> f32 {
         let limit = if self.set.mem_limit == 0 { 800 } else { self.set.mem_limit };
         (self.mem_total() as f32 / limit as f32).clamp(0.0, 1.0)
     }
-    fn sleepable(&self) -> usize {
+    pub(crate) fn sleepable(&self) -> usize {
         self.tabs.iter().filter(|t| t.can_sleep()).count()
     }
     /// Isi bar tab pada satu titik: 0 = bukan bar tab, 1 = kosong (untuk menggeser jendela),
@@ -860,16 +853,16 @@ impl App {
             Some(_) => 3,
         }
     }
-    fn set_edit_font(&self) {
+    pub(crate) fn set_edit_font(&self) {
         unsafe {
             SendMessageW(self.edit, WM_SETFONT, Some(WPARAM(self.fonts.bold.0 .0 as usize)), Some(LPARAM(1)));
         }
     }
-    fn index(&self, id: u64) -> Option<usize> {
+    pub(crate) fn index(&self, id: u64) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
     }
     /// Segarkan penghitung unduhan tiap tab dari daftar unduhan.
-    fn sync_dls(&mut self) {
+    pub(crate) fn sync_dls(&mut self) {
         let n = self.tabs.len();
         for i in 0..n {
             let id = self.tabs[i].id;
@@ -877,17 +870,17 @@ impl App {
             self.tabs[i].downloads = c;
         }
     }
-    fn cur(&mut self) -> &mut Tab {
+    pub(crate) fn cur(&mut self) -> &mut Tab {
         &mut self.tabs[self.active]
     }
-    fn full(&self) -> bool {
+    pub(crate) fn full(&self) -> bool {
         self.page_full || self.user_full
     }
     /// Toolbar disembunyikan: layar penuh tanpa intipan, atau sedang di sambutan.
-    fn bar_hidden(&self) -> bool {
+    pub(crate) fn bar_hidden(&self) -> bool {
         self.intro.is_some() || self.full() && !self.peek
     }
-    fn chrome_h(&self) -> i32 {
+    pub(crate) fn chrome_h(&self) -> i32 {
         if self.bar_hidden() {
             0
         } else {
@@ -897,7 +890,7 @@ impl App {
     }
 
     /// Lebar bar tab samping. Di jendela sempit hanya ikonnya.
-    fn side_w(&self, w: i32) -> i32 {
+    pub(crate) fn side_w(&self, w: i32) -> i32 {
         match self.set.side_tabs && !self.bar_hidden() {
             false => 0,
             true if w < self.s(760) => self.s(60),
@@ -910,7 +903,7 @@ impl App {
         self.place = load(&self.dir, "jendela.json");
         self.place
     }
-    fn save_place(&mut self) {
+    pub(crate) fn save_place(&mut self) {
         let mut wp = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         // Selama layar penuh, yang diingat adalah letak sebelumnya.
         match &self.windowed {
@@ -929,7 +922,7 @@ impl App {
 
     // ---- tab ----
 
-    fn add_tab(&mut self, url: &str, title: &str) -> usize {
+    pub(crate) fn add_tab(&mut self, url: &str, title: &str) -> usize {
         let internal = url.starts_with("madify://");
         let id = self.next_id;
         self.next_id += 1;
@@ -945,7 +938,7 @@ impl App {
         self.tabs.len() - 1
     }
 
-    fn activate(&mut self, i: usize) {
+    pub(crate) fn activate(&mut self, i: usize) {
         let i = i.min(self.tabs.len() - 1);
         self.cur().seen = Instant::now();
         self.active = i;
@@ -963,7 +956,7 @@ impl App {
         self.focus_content();
     }
 
-    fn entered_page(&mut self) {
+    pub(crate) fn entered_page(&mut self) {
         match self.cur().page {
             Page::Web => self.ensure_view(self.active),
             Page::Memory => self.mem = engine::memory_report(self.env.as_ref()),
@@ -971,7 +964,7 @@ impl App {
         }
     }
 
-    fn focus_content(&mut self) {
+    pub(crate) fn focus_content(&mut self) {
         self.sync();
         match (self.cur().page, &self.tabs[self.active].view) {
             (Page::Web, Some(v)) => v.focus(),
@@ -982,14 +975,14 @@ impl App {
         }
     }
 
-    fn focus_url(&mut self) {
+    pub(crate) fn focus_url(&mut self) {
         unsafe {
             let _ = SetFocus(Some(self.edit));
             SendMessageW(self.edit, 0x00B1 /* EM_SETSEL */, Some(WPARAM(0)), Some(LPARAM(-1)));
         }
     }
 
-    fn ensure_view(&mut self, i: usize) {
+    pub(crate) fn ensure_view(&mut self, i: usize) {
         if self.tabs[i].view.is_some() || self.tabs[i].creating {
             return;
         }
@@ -1008,7 +1001,7 @@ impl App {
     }
 
     /// Tutup mesin web lalu nyalakan lagi, supaya pilihan DNS dipakai. Tab lain dimuat saat dibuka.
-    fn restart_engine(&mut self) {
+    pub(crate) fn restart_engine(&mut self) {
         if self.dl_running() {
             self.modals.push(Modal::Msg(tr("Tunggu unduhan selesai dulu, lalu coba lagi.").into()));
             return;
@@ -1033,13 +1026,13 @@ impl App {
     // ---- pembaruan ----
 
     /// Jalankan pekerjaan pembaruan di thread lain; hasilnya datang lewat WM_UPDATE.
-    fn update_job(&mut self, f: impl FnOnce() -> Option<update::Msg> + Send + 'static) {
+    pub(crate) fn update_job(&mut self, f: impl FnOnce() -> Option<update::Msg> + Send + 'static) {
         let hwnd = self.hwnd.0 as isize;
         self.update.update_job(hwnd, f);
     }
 
     /// Tanya versi baru sesaat setelah dibuka, lalu tiap enam jam.
-    fn ask_update(&mut self) {
+    pub(crate) fn ask_update(&mut self) {
         // Versi Store diperbarui oleh Microsoft Store.
         if !self.update.ask(self.private, self.set.updates) {
             return;
@@ -1049,7 +1042,7 @@ impl App {
         }
     }
 
-    fn upgrade(&mut self) {
+    pub(crate) fn upgrade(&mut self) {
         let (Some(n), false) = (self.update.news.clone(), self.update.fetching) else { return };
         if self.dl_running() {
             self.modals.push(Modal::Msg(tr("Tunggu unduhan selesai dulu, lalu coba lagi.").into()));
@@ -1065,7 +1058,7 @@ impl App {
         });
     }
 
-    fn update_msg(&mut self) {
+    pub(crate) fn update_msg(&mut self) {
         let Some(m) = self.update.take_message() else { return };
         let fail = |e: String| Modal::Msg(format!("{}\n\n{e}", tr("Pembaruan gagal. Coba lagi nanti.")));
         match m {
@@ -1086,13 +1079,13 @@ impl App {
         }
     }
 
-    fn view_failed(&mut self, i: usize, e: &windows::core::Error) {
+    pub(crate) fn view_failed(&mut self, i: usize, e: &windows::core::Error) {
         self.tabs[i].creating = false;
         self.tabs[i].loading = false;
         self.modals.push(Modal::Msg(format!("{}\n\n{e}", tr("Halaman tidak bisa dibuka."))));
     }
 
-    fn env_failed(&mut self, e: &windows::core::Error) {
+    pub(crate) fn env_failed(&mut self, e: &windows::core::Error) {
         self.env_creating = false;
         for t in &mut self.tabs {
             t.creating = false;
@@ -1104,11 +1097,11 @@ impl App {
         )));
     }
 
-    fn open_new(&mut self, url: &str) {
+    pub(crate) fn open_new(&mut self, url: &str) {
         self.open_with(url, None);
     }
 
-    fn open_with(&mut self, url: &str, burn: Option<Instant>) {
+    pub(crate) fn open_with(&mut self, url: &str, burn: Option<Instant>) {
         let i = self.add_tab(url, "");
         self.tabs[i].burn = burn;
         // Letakkan di sebelah tab aktif, seperti browser lain.
@@ -1118,7 +1111,7 @@ impl App {
         self.activate(at);
     }
 
-    fn navigate(&mut self, url: &str) {
+    pub(crate) fn navigate(&mut self, url: &str) {
         self.typed = false;
         self.hide_suggest();
         self.scroll = 0;
@@ -1147,7 +1140,7 @@ impl App {
         self.focus_content();
     }
 
-    fn open_page(&mut self, p: Page) {
+    pub(crate) fn open_page(&mut self, p: Page) {
         let url = p.info().map_or("madify://home", |x| x.1);
         if let Some(i) = self.tabs.iter().position(|t| t.page == p) {
             self.activate(i);
@@ -1158,7 +1151,7 @@ impl App {
         }
     }
 
-    fn close(&mut self, i: usize, force: bool) {
+    pub(crate) fn close(&mut self, i: usize, force: bool) {
         self.sync_dls();
         if !force && self.tabs[i].downloads > 0 {
             self.modals.push(Modal::ConfirmClose(self.tabs[i].id));
@@ -1184,7 +1177,7 @@ impl App {
         }
     }
 
-    fn quit(&mut self) {
+    pub(crate) fn quit(&mut self) {
         self.sync_dls();
         if self.tabs.iter().any(|t| t.downloads > 0) {
             self.modals.push(Modal::ConfirmQuit);
@@ -1197,7 +1190,7 @@ impl App {
 
     /// Pastikan riwayat benar-benar tersimpan sebelum aplikasi/jendela ditutup:
     /// tunggu penulisan latar tuntas, lalu tulis sisa perubahan secara sinkron.
-    fn flush_history(&mut self) {
+    pub(crate) fn flush_history(&mut self) {
         if let Some(w) = &self.history_writer {
             w.flush();
         }
@@ -1210,7 +1203,7 @@ impl App {
 
     // ---- penyimpanan ----
 
-    fn store<T: serde::Serialize + ?Sized>(dir: &std::path::Path, warned: &mut bool, modals: &mut Vec<Modal>, name: &str, v: &T) -> bool {
+    pub(crate) fn store<T: serde::Serialize + ?Sized>(dir: &std::path::Path, warned: &mut bool, modals: &mut Vec<Modal>, name: &str, v: &T) -> bool {
         let ok = store::save(dir, name, v);
         if !ok && !*warned {
             *warned = true;
@@ -1218,19 +1211,19 @@ impl App {
         }
         ok
     }
-    fn save_settings(&mut self) {
+    pub(crate) fn save_settings(&mut self) {
         if !self.private {
             Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "pengaturan.json", &self.set);
         }
     }
-    fn save_marks(&mut self) {
+    pub(crate) fn save_marks(&mut self) {
         if !self.private {
             Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "bookmark.json", &self.marks);
         }
     }
     /// Tata ulang tab: yang disematkan ke kiri, lalu dikelompokkan per warna grup, sisanya mengikuti.
     /// Buang grup kosong dan beri nomor ulang id-nya sesuai urutan kemunculan.
-    fn regroup(&mut self) {
+    pub(crate) fn regroup(&mut self) {
         let mut map = [0u8; 256];
         let mut newg: Vec<store::Group> = Vec::new();
         for t in &self.tabs {
@@ -1250,7 +1243,7 @@ impl App {
         self.groups = newg;
     }
 
-    fn reorder(&mut self) {
+    pub(crate) fn reorder(&mut self) {
         self.regroup();
         let aid = self.tabs[self.active].id;
         let mut order: Vec<usize> = (0..self.tabs.len()).collect();
@@ -1263,7 +1256,7 @@ impl App {
         self.active = self.index(aid).unwrap_or(0);
     }
 
-    fn save_all(&mut self) {
+    pub(crate) fn save_all(&mut self) {
         if self.private {
             return;
         }
@@ -1302,7 +1295,7 @@ impl App {
         }
     }
 
-    fn load_icons(&mut self) {
+    pub(crate) fn load_icons(&mut self) {
         if self.private {
             return;
         }
@@ -1316,7 +1309,7 @@ impl App {
         }
     }
 
-    fn visit(&mut self, i: usize) {
+    pub(crate) fn visit(&mut self, i: usize) {
         let t = &self.tabs[i];
         if self.private || t.burn.is_some() || !t.url.starts_with("http") {
             return;
@@ -1334,7 +1327,7 @@ impl App {
 
     // ---- kejadian ----
 
-    fn handle(&mut self, ev: Ev) {
+    pub(crate) fn handle(&mut self, ev: Ev) {
         let mut paint = true;
         match ev {
             Ev::EnvReady(Ok(env)) => {
@@ -1847,7 +1840,7 @@ impl App {
     }
 
     /// Nyalakan atau matikan timer animasi sesuai kebutuhan.
-    fn drive(&mut self) {
+    pub(crate) fn drive(&mut self) {
         self.side_timers();
         let ms = match self.moving() {
             false => 0,
@@ -1867,7 +1860,7 @@ impl App {
     }
 
     /// Timer yang hidup hanya bila perlu: unduhan (3) dan intipan layar penuh (4).
-    fn side_timers(&mut self) {
+    pub(crate) fn side_timers(&mut self) {
         let want = (self.dl_running(), self.user_full);
         for (id, ms, on, was) in [(3, 250, want.0, self.timers.0), (4, 120, want.1, self.timers.1)] {
             unsafe {
@@ -1881,11 +1874,11 @@ impl App {
         self.timers = want;
     }
 
-    fn fuse(&self) -> Instant {
+    pub(crate) fn fuse(&self) -> Instant {
         Instant::now() + Duration::from_secs(self.set.burn_min * 60)
     }
 
-    fn view_ready(&mut self, id: u64, r: windows::core::Result<ICoreWebView2Controller>) {
+    pub(crate) fn view_ready(&mut self, id: u64, r: windows::core::Result<ICoreWebView2Controller>) {
         let i = self.index(id);
         let ctl = match r {
             Ok(c) if id == engine::POP_ID => return self.ext_view(c),
@@ -1928,7 +1921,7 @@ impl App {
         }
     }
 
-    fn command(&mut self, c: Cmd) {
+    pub(crate) fn command(&mut self, c: Cmd) {
         if c == Cmd::Reload && self.cur().err.is_some() {
             let u = self.cur().url.clone();
             self.navigate(&u);
@@ -2068,7 +2061,7 @@ impl App {
 
     /// Masuk atau keluar layar penuh. Fokus dipindah dari kotak alamat yang ikut tersembunyi,
     /// supaya F11 dan Esc tetap terbaca.
-    fn set_full(&mut self, on: bool) {
+    pub(crate) fn set_full(&mut self, on: bool) {
         self.user_full = on;
         self.peek = false;
         self.sync();
@@ -2081,7 +2074,7 @@ impl App {
     }
 
     /// Penghemat memori: tidurkan tab yang tidak dilihat dan tidak bersuara.
-    fn tick(&mut self) -> bool {
+    pub(crate) fn tick(&mut self) -> bool {
         self.save_all();
         self.sync_dls();
         let mut changed = self.burn_out();
@@ -2143,7 +2136,7 @@ impl App {
     }
 
     /// Tutup Tab Bara yang waktunya habis. Tab yang sedang mengunduh menunggu unduhannya selesai.
-    fn burn_out(&mut self) -> bool {
+    pub(crate) fn burn_out(&mut self) -> bool {
         self.sync_dls();
         while let Some(i) = burn_due(&self.tabs, Instant::now()) {
             if self.tabs.len() == 1 {
@@ -2155,7 +2148,7 @@ impl App {
     }
 
     /// Kursor sedang di atas bar tab samping.
-    fn over_side(&self) -> bool {
+    pub(crate) fn over_side(&self) -> bool {
         let mut p = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut p);
@@ -2164,7 +2157,7 @@ impl App {
         p.x >= 0 && p.x < self.content.left && p.y >= self.content.top
     }
 
-    fn import(&mut self, file: &std::path::Path) {
+    pub(crate) fn import(&mut self, file: &std::path::Path) {
         let Some(new) = std::fs::read(file).ok().and_then(|b| crate::shell::read(&b)) else {
             self.modals.push(Modal::Msg(tr("Bookmark di browser itu tidak bisa dibaca.").into()));
             return;
@@ -2176,7 +2169,7 @@ impl App {
         self.modals.push(Modal::Msg(trf("{} bookmark ditambahkan. Yang sudah ada tidak digandakan.", &[&(self.marks.len() - before)])));
     }
 
-    fn use_image(&mut self, src: PathBuf) {
+    pub(crate) fn use_image(&mut self, src: PathBuf) {
         let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("jpg").to_ascii_lowercase();
         if Image::from_file(&src).is_none() {
             self.modals.push(Modal::Msg(tr("Gambar itu tidak bisa dibaca. Pakai berkas JPG, PNG, atau BMP.").into()));
@@ -2204,7 +2197,7 @@ impl App {
     // ---- tata letak ----
 
     /// Samakan jendela anak (kotak alamat, halaman web) dengan state.
-    fn sync(&mut self) {
+    pub(crate) fn sync(&mut self) {
         self.apply_fullscreen();
         FULL.set(self.user_full);
         let mut r = RECT::default();
@@ -2270,7 +2263,7 @@ impl App {
         }
     }
 
-    fn apply_fullscreen(&mut self) {
+    pub(crate) fn apply_fullscreen(&mut self) {
         unsafe {
             if self.full() && self.windowed.is_none() {
                 let style = GetWindowLongPtrW(self.hwnd, GWL_STYLE);
@@ -2292,7 +2285,7 @@ impl App {
         }
     }
 
-    fn edit_text(&self) -> String {
+    pub(crate) fn edit_text(&self) -> String {
         unsafe {
             let n = GetWindowTextLengthW(self.edit).max(0) as usize;
             let mut b = vec![0u16; n + 1];
@@ -2301,20 +2294,20 @@ impl App {
         }
     }
 
-    fn set_edit(&self, s: &str) {
+    pub(crate) fn set_edit(&self, s: &str) {
         SETTING_TEXT.set(true);
         let _ = unsafe { SetWindowTextW(self.edit, &HSTRING::from(s)) };
         SETTING_TEXT.set(false);
     }
 
-    fn select_edit_range(&self, start: usize, end: usize) {
+    pub(crate) fn select_edit_range(&self, start: usize, end: usize) {
         unsafe {
             SendMessageW(self.edit, 0x00B1 /* EM_SETSEL */, Some(WPARAM(start)), Some(LPARAM(end as isize)));
         }
     }
 
     /// Rentang terseleksi di EDIT dalam satuan UTF-16 (awal, akhir).
-    fn edit_selection(&self) -> Option<(u32, u32)> {
+    pub(crate) fn edit_selection(&self) -> Option<(u32, u32)> {
         let mut start = 0u32;
         let mut end = 0u32;
         unsafe {
@@ -2330,12 +2323,12 @@ impl App {
 
     /// Seluruh teks yang tampak di kotak alamat, termasuk akhiran saran yang
     /// terseleksi: teks kotak alamat apa adanya.
-    fn visible_edit_text(&self) -> String {
+    pub(crate) fn visible_edit_text(&self) -> String {
         self.edit_text()
     }
 
     /// Apakah saran bisa diterima sekarang: teks saran ada dan akhirannya masih terseleksi.
-    fn can_accept_completion(&self) -> bool {
+    pub(crate) fn can_accept_completion(&self) -> bool {
         if self.completion_target.is_empty() {
             return false;
         }
@@ -2343,7 +2336,7 @@ impl App {
     }
 
     /// Terima saran: jadikan teks kotak alamat, kursor pindah ke ujung.
-    fn accept_completion(&mut self) {
+    pub(crate) fn accept_completion(&mut self) {
         if !self.can_accept_completion() {
             return;
         }
@@ -2360,7 +2353,7 @@ impl App {
     }
 
     /// Tampilkan saran sebagai teks terseleksi di dalam EDIT, bukan teks gambar manual.
-    fn show_completion_in_edit(&mut self, typed: &str) {
+    pub(crate) fn show_completion_in_edit(&mut self, typed: &str) {
         if self.completion.is_empty() || self.completion_target.is_empty() {
             return;
         }
@@ -2380,7 +2373,7 @@ impl App {
         let _ = unsafe { InvalidateRect(Some(self.edit), None, false) };
     }
 
-    fn show_suggest(&mut self) {
+    pub(crate) fn show_suggest(&mut self) {
         if self.sugg.is_empty() {
             self.hide_suggest();
             return;
@@ -2397,7 +2390,7 @@ impl App {
         }
     }
 
-    fn hide_suggest(&mut self) {
+    pub(crate) fn hide_suggest(&mut self) {
         self.sugg.clear();
         self.sugg_sel = -1;
         self.completion.clear();
@@ -2415,11 +2408,11 @@ impl App {
 
     // ---- tetikus ----
 
-    fn find(&self, x: i32, y: i32) -> Option<Hit> {
+    pub(crate) fn find(&self, x: i32, y: i32) -> Option<Hit> {
         self.hits.iter().rev().find(|(r, _)| hit(r, x, y)).map(|h| h.1)
     }
 
-    fn mouse_down(&mut self, x: i32, y: i32, button: u8) {
+    pub(crate) fn mouse_down(&mut self, x: i32, y: i32, button: u8) {
         let h = self.find(x, y);
         match (button, h) {
             (0, Some(Hit::Tab(id))) => {
@@ -2464,7 +2457,7 @@ impl App {
         }
     }
 
-    fn mouse_up(&mut self, x: i32, y: i32) {
+    pub(crate) fn mouse_up(&mut self, x: i32, y: i32) {
         let p = self.pressed.take();
         let h = self.find(x, y);
         if p != h {
@@ -2541,7 +2534,7 @@ impl App {
         }
     }
 
-    fn mouse_move(&mut self, x: i32, y: i32, left: bool) -> bool {
+    pub(crate) fn mouse_move(&mut self, x: i32, y: i32, left: bool) -> bool {
         if let (true, Some(Hit::Tab(id))) = (left, self.pressed) {
             let at = if self.set.side_tabs { (y - self.content.top - self.s(46) + self.side_scroll).max(0) / self.s(37) } else { (x - self.s(10)) / self.tab_w.max(1) };
             let to = at.clamp(0, self.tabs.len() as i32 - 1) as usize;
@@ -2561,7 +2554,7 @@ impl App {
 
     // ---- halaman daftar ----
 
-    fn row_count(&self) -> usize {
+    pub(crate) fn row_count(&self) -> usize {
         match self.tabs[self.active].page {
             Page::History => self.history.len(),
             Page::Bookmarks => self.marks.len(),
@@ -2571,7 +2564,7 @@ impl App {
     }
 
     /// Judul, keterangan, teks kanan, bisa dihapus.
-    fn row(&self, i: usize) -> (String, String, String, bool) {
+    pub(crate) fn row(&self, i: usize) -> (String, String, String, bool) {
         match self.tabs[self.active].page {
             Page::History => {
                 let v = &self.history[self.history.len() - 1 - i];
@@ -2582,7 +2575,7 @@ impl App {
         }
     }
 
-    fn row_click(&mut self, i: usize) {
+    pub(crate) fn row_click(&mut self, i: usize) {
         match self.cur().page {
             Page::History => {
                 if i < self.history.len() {
@@ -2603,7 +2596,7 @@ impl App {
 }
 
 /// Tanggal menurut bahasa yang dipilih. `short` memakai pola ringkas.
-fn date(t: &SYSTEMTIME, short: bool) -> String {
+pub(crate) fn date(t: &SYSTEMTIME, short: bool) -> String {
     use windows::Win32::Globalization::{GetDateFormatEx, DATE_LONGDATE, ENUM_DATE_FORMATS_FLAGS};
     let mut b = [0u16; 128];
     let loc = HSTRING::from(lang::code());
@@ -2618,13 +2611,13 @@ fn date(t: &SYSTEMTIME, short: bool) -> String {
 }
 
 /// Teks sebuah kontrol jendela.
-fn win_text(h: HWND) -> String {
+pub(crate) fn win_text(h: HWND) -> String {
     let mut buf = [0u16; 2048];
     let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
     String::from_utf16_lossy(&buf[..n])
 }
 
-fn when(unix: u64) -> String {
+pub(crate) fn when(unix: u64) -> String {
     let ticks = (unix + 11_644_473_600) * 10_000_000;
     let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
     let (mut utc, mut loc) = (SYSTEMTIME::default(), SYSTEMTIME::default());
@@ -2636,7 +2629,7 @@ fn when(unix: u64) -> String {
 }
 
 /// Hanya yang butuh dialog Windows atau menutup jendela; sisanya digambar sendiri di `ui`.
-fn run_modal(m: Modal) {
+pub(crate) fn run_modal(m: Modal) {
     match m {
         Modal::PickImage => {
             if let Some(p) = crate::pick_image(MAIN.get()) {
@@ -2660,11 +2653,11 @@ fn run_modal(m: Modal) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// App kosong untuk pengujian logika murni: tanpa jendela, tanpa mesin.
-    pub(super) fn app() -> App {
+    pub(crate) fn app() -> App {
         App {
             hwnd: HWND::default(), edit: HWND::default(), popup: HWND::default(), menu: HWND::default(),
             dir: std::env::temp_dir(), private: true, set: Settings::default(), marks: vec![], history: vec![],
@@ -2683,7 +2676,7 @@ mod tests {
         }
     }
 
-    pub(super) fn tab(id: u64, url: &str) -> Tab {
+    pub(crate) fn tab(id: u64, url: &str) -> Tab {
         Tab {
             id, page: Page::Web, url: url.into(), title: url.into(), icon: None, view: None, creating: false,
             shown: false, err: None, loading: false, back: false, fwd: false, audio: false, muted: false,
@@ -2692,7 +2685,7 @@ mod tests {
     }
 
     #[test]
-    fn pintasan() {
+    pub(crate) fn pintasan() {
         assert_eq!(map_key(VK_T.0, true, false, false), Some(Cmd::NewTab));
         assert_eq!(map_key(VK_T.0, true, true, false), Some(Cmd::Reopen));
         assert_eq!(map_key(VK_W.0, true, true, false), Some(Cmd::Quit));
@@ -2706,7 +2699,7 @@ mod tests {
     }
 
     #[test]
-    fn saran_hanya_diterima_bila_akhiran_masih_terseleksi() {
+    pub(crate) fn saran_hanya_diterima_bila_akhiran_masih_terseleksi() {
         let target = "speedtest.net";
         let n = target.encode_utf16().count() as u32;
         // Akhiran ".net" terseleksi dari panjang "speedtest" sampai ujung.
@@ -2723,7 +2716,7 @@ mod tests {
     }
 
     #[test]
-    fn inline_completion_uses_visited_url_host() {
+    pub(crate) fn inline_completion_uses_visited_url_host() {
         let marks = vec![Bookmark { url: "https://speedtest.net/result".into(), title: "Speedtest".into() }];
         let history = vec![Visit { url: "http://www.speedtest.net/".into(), title: "Speedtest".into(), time: 1 }];
         assert_eq!(inline_completion("speedtest", &marks, &history), ("https://speedtest.net/result".into(), ".net".into()));
@@ -2732,7 +2725,7 @@ mod tests {
     }
 
     #[test]
-    fn saran_host_tampil_dan_ditolak_dengan_backspace() {
+    pub(crate) fn saran_host_tampil_dan_ditolak_dengan_backspace() {
         let marks: Vec<Bookmark> = vec![];
         let history = vec![Visit { url: "http://www.speedtest.net/".into(), title: "Speedtest".into(), time: 1 }];
         // Mengetik "speedtest": saran tampil dan akhiran ".net" terseleksi.
@@ -2785,7 +2778,7 @@ mod tests {
     }
 
     #[test]
-    fn enter_membuka_teks_terlihat_dan_saran_terpilih() {
+    pub(crate) fn enter_membuka_teks_terlihat_dan_saran_terpilih() {
         // Tanpa saran disorot: Enter membuka teks yang tampak di kotak alamat.
         assert_eq!(enter_target("speedtest.net", None), "speedtest.net");
         // Ctrl+L: seluruh alamat terseleksi, Enter membuka alamat itu lagi.
@@ -2799,7 +2792,7 @@ mod tests {
     }
 
     #[test]
-    fn halaman_internal() {
+    pub(crate) fn halaman_internal() {
         assert!(Page::from_url("madify://HISTORY/") == Page::History);
         assert!(Page::from_url("madify://pengaturan") == Page::Settings);
         assert!(Page::from_url("madify://ngawur") == Page::Home);
@@ -2810,7 +2803,7 @@ mod tests {
 
     /// A3: klik bookmark yang indeksnya sudah basi (daftar menyusut) tidak boleh panik.
     #[test]
-    fn bookmark_basi_tidak_panik() {
+    pub(crate) fn bookmark_basi_tidak_panik() {
         let mut a = app();
         a.marks.push(store::Bookmark { url: "https://a.test/".into(), title: "A".into() });
         a.tabs.push(tab(1, "https://a.test/"));
@@ -2831,7 +2824,7 @@ mod tests {
 
     /// A4: penghitung unduhan tab diturunkan dari daftar unduhan, bukan dari kejadian.
     #[test]
-    fn penghitung_unduhan_turunan() {
+    pub(crate) fn penghitung_unduhan_turunan() {
         let mut a = app();
         a.tabs.push(tab(1, "https://a.test/"));
         a.tabs.push(tab(2, "https://b.test/"));
@@ -2850,7 +2843,7 @@ mod tests {
     /// B6: "Tutup tab lain" menumpuk tab yang ditutup supaya yang paling kanan dibuka lebih dulu,
     /// dan tumpukan dibatasi 25 entri.
     #[test]
-    fn tutup_tab_lain_menumpuk() {
+    pub(crate) fn tutup_tab_lain_menumpuk() {
         let mut a = app();
         for i in 1..=4u64 {
             a.tabs.push(tab(i, &format!("https://{i}.test/")));
@@ -2868,7 +2861,7 @@ mod tests {
     }
 
     #[test]
-    fn tumpukan_tutup_dibatasi_25() {
+    pub(crate) fn tumpukan_tutup_dibatasi_25() {
         let mut a = app();
         a.closed = (0..25).map(|i| (format!("https://lama{i}.test/"), String::new())).collect();
         for i in 1..=3u64 {
@@ -2884,7 +2877,7 @@ mod tests {
     }
 
     #[test]
-    fn tutup_tab_lain_menyimpan_unduhan() {
+    pub(crate) fn tutup_tab_lain_menyimpan_unduhan() {
         let mut a = app();
         for i in 1..=3u64 {
             a.tabs.push(tab(i, &format!("https://{i}.test/")));
@@ -2903,7 +2896,7 @@ mod tests {
     /// B5: prioritas `||` dan `&&` di `tick()` tidak boleh membuat wallpaper/thumbnail
     /// dihapus saat intro masih tampil.
     #[test]
-    fn wallpaper_tidak_dihapus_saat_intro() {
+    pub(crate) fn wallpaper_tidak_dihapus_saat_intro() {
         let mut a = app();
         a.tabs.push(tab(1, "https://a.test/"));
         a.tabs[0].page = Page::Home;
@@ -2920,7 +2913,7 @@ mod tests {
     }
 
     #[test]
-    fn wallpaper_keputusan_mencakup_minimized_intro_dan_page() {
+    pub(crate) fn wallpaper_keputusan_mencakup_minimized_intro_dan_page() {
         assert!(keep_wallpaper(false, true, Page::Web));
         assert!(keep_wallpaper(false, false, Page::Home));
         assert!(!keep_wallpaper(false, false, Page::Web));
@@ -2929,7 +2922,7 @@ mod tests {
 
     /// B8: menggeser tab tidak boleh mengubah tab aktif ke tab yang salah.
     #[test]
-    fn geser_tab_mempertahankan_tab_aktif() {
+    pub(crate) fn geser_tab_mempertahankan_tab_aktif() {
         let mut a = app();
         for i in 1..=4u64 {
             a.tabs.push(tab(i, &format!("https://{i}.test/")));
@@ -2945,7 +2938,7 @@ mod tests {
     }
 
     #[test]
-    fn geser_tab_lain_tetap_aktif() {
+    pub(crate) fn geser_tab_lain_tetap_aktif() {
         let mut a = app();
         for i in 1..=3u64 {
             a.tabs.push(tab(i, &format!("https://{i}.test/")));
@@ -2961,7 +2954,7 @@ mod tests {
 
     /// Keputusan tidur murni: tab aktif (tampil) tidak ditidurkan, tab lain tidur setelah `sleep_secs`.
     #[test]
-    fn tidur_jadwal_dasar() {
+    pub(crate) fn tidur_jadwal_dasar() {
         let set = Settings { sleep_secs: 30, discard_min: 0, mem_limit: 0, ..Settings::default() };
         let p = SleepPolicy::new(&set, 200);
         let mut t = tab(1, "https://a.test/");
@@ -2987,7 +2980,7 @@ mod tests {
     /// Tab bersuara, mengunduh, atau memuat tidak ditidurkan; yang menampilkan foto/
     /// video di jendela kecil (PiP) juga tidak.
     #[test]
-    fn tab_aktif_bersuara_mengunduh_loading_pip() {
+    pub(crate) fn tab_aktif_bersuara_mengunduh_loading_pip() {
         let set = Settings { sleep_secs: 30, discard_min: 1, mem_limit: 0, ..Settings::default() };
         let p = SleepPolicy::new(&set, 200);
         let mut t = tab(1, "https://a.test/");
@@ -3011,7 +3004,7 @@ mod tests {
 
     /// Batas memori terlampaui: jadwal tidur dipendekkan ke 5 detik.
     #[test]
-    fn batas_memori_mempercepat_tidur() {
+    pub(crate) fn batas_memori_mempercepat_tidur() {
         let set = Settings { sleep_secs: 30, discard_min: 0, mem_limit: 800, ..Settings::default() };
         let t = tab(1, "https://a.test/");
         let d = |s| Duration::from_millis(s);
@@ -3028,7 +3021,7 @@ mod tests {
 
     /// Tab yang sudah tidur dan lewat `discard_min` dilepas view-nya, kecuali tab aktif.
     #[test]
-    fn lepas_dari_memori_setelah_batas() {
+    pub(crate) fn lepas_dari_memori_setelah_batas() {
         let set = Settings { sleep_secs: 30, discard_min: 1, mem_limit: 0, ..Settings::default() };
         let p = SleepPolicy::new(&set, 200);
         let t = tab(1, "https://a.test/");
@@ -3047,7 +3040,7 @@ mod tests {
 
     /// Tab Bara: yang waktunya habis ditutup, yang masih mengunduh menunggu, yang belum habis belum.
     #[test]
-    fn tab_bara_habis_waktunya() {
+    pub(crate) fn tab_bara_habis_waktunya() {
         let now = Instant::now();
         let bar = |id: u64, burn: Option<Instant>, downloads: i32| {
             let mut t = tab(id, &format!("https://{id}.test/"));

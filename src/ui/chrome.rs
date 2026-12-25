@@ -2,7 +2,7 @@
 //!
 //! Method di sini dipanggil dari `paint`, `paint_chrome`, dan `paint_side` di ui.rs.
 
-use super::*;
+use crate::ui::*;
 
 impl App {
 
@@ -186,7 +186,7 @@ impl App {
             // Di jendela sempit alamatnya lebih penting daripada tombolnya.
             if o.right - o.left > bw + s(140) {
                 let r = rect(o.right - tail - bw, o.top + s(4), bw, o.bottom - o.top - s(8));
-                let hit = Hit::Ext(0, super::ext::INSTALL);
+                let hit = Hit::Ext(0, crate::ext::INSTALL);
                 let main = label != "Terpasang";
                 if main {
                     c.round(&r, (r.bottom - r.top) / 2, op(ac));
@@ -209,7 +209,7 @@ impl App {
                 let bx = px + (idx as i32) * s(34);
                 self.paint_ext_pin(&c, rect(bx, y, s(34), s(34)), i, on);
             }
-            self.button(&c, rect(px + n * s(34) + s(GAP_BTN), y, s(34), s(34)), "\u{EA86}", Hit::Ext(0, super::ext::PUZZLE), true, None);
+            self.button(&c, rect(px + n * s(34) + s(GAP_BTN), y, s(34), s(34)), "\u{EA86}", Hit::Ext(0, crate::ext::PUZZLE), true, None);
         }
         if pw > 0 {
             self.paint_dl_pill(&c, rect(ax - s(GAP) - pw, y, pw - s(6), b));
@@ -282,7 +282,7 @@ impl App {
     /// Garis tepi atas bingkai konten dan sudut atasnya. Dipanggil sebelum tab digambar supaya
     /// tab aktif (yang menyentuh garis ini lewat kaki-kakinya) menutupinya; di sisi lain garis
     /// ini hanya berada di bawah bilah tab, tidak pernah memotong tab.
-    fn paint_frame_top(&self, c: &Canvas, f: &RECT) {
+    pub(crate) fn paint_frame_top(&self, c: &Canvas, f: &RECT) {
         let k = self.col();
         let y = f.top;
         let rad = self.rs(R_FRAME);
@@ -303,14 +303,14 @@ impl App {
     /// sepanjang garis atas ke kaki kanan, lalu naik ke sisi kanan tab. Latar tab di atas garis
     /// tetap memakai sudut bulat `rad`; `GdipFillPath` anti-ali di tepi sehingga perpotongan
     /// dengan garis lurus tidak bergerigi.
-    fn fill_frame(&self, c: &Canvas, r: &RECT, f: &RECT, rad: i32, col: u32) {
+    pub(crate) fn fill_frame(&self, c: &Canvas, r: &RECT, f: &RECT, rad: i32, col: u32) {
         let s = |v: i32| self.s(v);
         // Kaki tab aktif: cekung, selebar `R_FRAME`, tingginya dari garis atas bingkai ke tepi
         // bawah tab + 1px garis. `gap` = jarak tambahan di luar sisi tab supaya kaki menempel.
         c.seam(r, rad, f.top, s(R_FRAME), s(GAP_BTN), r.bottom - f.top + 1, op(col));
     }
 
-    fn group_label(&self, g: u8) -> String {
+    pub(crate) fn group_label(&self, g: u8) -> String {
         match self.groups.get(g as usize - 1) {
             Some(info) if info.collapsed => {
                 let n = self.tabs.iter().filter(|t| t.group == g).count();
@@ -321,13 +321,13 @@ impl App {
         }
     }
 
-    fn head_w(&self, c: &Canvas, g: u8) -> i32 {
+    pub(crate) fn head_w(&self, c: &Canvas, g: u8) -> i32 {
         self.s(34) + c.text_width(&self.group_label(g), &self.fonts.ui)
     }
 
     /// Kepala grup di bar tab: titik warna + nama, klik untuk lipat/buka.
     /// `base` = warna bingkai di belakangnya, `dy` = jarak kanvas dari atas jendela.
-    fn paint_group_head(&mut self, c: &Canvas, g: u8, r: RECT, dy: i32, base: &u32) {
+    pub(crate) fn paint_group_head(&mut self, c: &Canvas, g: u8, r: RECT, dy: i32, base: &u32) {
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
         let k = self.col();
@@ -353,14 +353,14 @@ impl App {
     }
 
     /// Warna strip untuk grup tab 1..=6.
-    const GROUP_COLS: [u32; 6] = [0x00e0_263c, 0x00ff_8a2a, 0x00f2_c230, 0x003e_c46d, 0x003a_88ff, 0x009b_6bff];
+    pub(crate) const GROUP_COLS: [u32; 6] = [0x00e0_263c, 0x00ff_8a2a, 0x00f2_c230, 0x003e_c46d, 0x003a_88ff, 0x009b_6bff];
 
     /// Satu tab di `r` (koordinat kanvas). `tw` = lebar jatahnya; `dy` = jarak kanvas dari atas
     /// jendela (nol untuk bar tab atas); `base` = warna bingkai di belakang tab; `f` = bingkai
     /// konten di kanvas yang sama.
     /// Tab aktif digambar menyatu dengan bingkai konten: lengkung di kedua kakinya turun ke
     /// garis atas bingkai, lalu latarnya diisi warna `content` sampai lewat tepi atas bingkai.
-    fn paint_tab(&mut self, c: &Canvas, i: usize, r: RECT, tw: i32, dy: i32, base: &u32, f: &RECT) {
+    pub(crate) fn paint_tab(&mut self, c: &Canvas, i: usize, r: RECT, tw: i32, dy: i32, base: &u32, f: &RECT) {
         let k = self.col();
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
@@ -479,7 +479,7 @@ impl App {
     }
 
     /// Tab yang disematkan: hanya ikon di dalam kotak kecil, tanpa judul.
-    fn paint_pin(&mut self, c: &Canvas, i: usize, r: RECT, base: &u32, f: &RECT) {
+    pub(crate) fn paint_pin(&mut self, c: &Canvas, i: usize, r: RECT, base: &u32, f: &RECT) {
         let k = self.col();
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;

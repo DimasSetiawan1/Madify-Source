@@ -2,7 +2,7 @@
 //!
 //! Method di sini dipanggil dari `paint` di ui.rs; semuanya bagian dari `impl App`.
 
-use super::*;
+use crate::ui::*;
 
 impl App {
 

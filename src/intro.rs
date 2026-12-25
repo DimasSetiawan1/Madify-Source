@@ -1,20 +1,20 @@
 //! Sambutan pertama kali (animasi, tampilan, preferensi, akun) dan kartu akun Google.
-use super::ui::*;
-use super::*;
+use crate::ui::*;
+use crate::app::*;
 use crate::google::{self, Account};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 
 pub struct Intro {
-    step: u8,
-    since: Instant,
+    pub(crate) step: u8,
+    pub(crate) since: Instant,
 }
 
-type LoginResult = Result<(Account, Vec<u8>), String>;
+pub(crate) type LoginResult = Result<(Account, Vec<u8>), String>;
 pub struct Login {
-    rx: Receiver<LoginResult>,
-    stop: Arc<AtomicBool>,
+    pub(crate) rx: Receiver<LoginResult>,
+    pub(crate) stop: Arc<AtomicBool>,
 }
 
 impl Drop for Login {
@@ -23,12 +23,12 @@ impl Drop for Login {
     }
 }
 
-fn ease(t: f32) -> f32 {
+pub(crate) fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
 /// Melewati sasaran sedikit lalu kembali, untuk kemunculan logo.
-fn bounce(t: f32) -> f32 {
+pub(crate) fn bounce(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0) - 1.0;
     1.0 + 2.7 * t * t * t + 1.7 * t * t
 }
@@ -43,7 +43,7 @@ impl App {
         }
     }
 
-    fn load_photo(&mut self) {
+    pub(crate) fn load_photo(&mut self) {
         self.photo = self.account.as_ref().and_then(|_| Image::from_file(&self.dir.join("akun-foto"))).map(Rc::new);
     }
 
@@ -203,7 +203,7 @@ impl App {
         }
     }
 
-    fn paint_hello(&mut self, c: &Canvas, w: i32, h: i32, t: f32) {
+    pub(crate) fn paint_hello(&mut self, c: &Canvas, w: i32, h: i32, t: f32) {
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
         let (ga, gb) = self.grad();
@@ -259,7 +259,7 @@ impl App {
         }
     }
 
-    fn paint_choices(&mut self, c: &Canvas, buf: &Surface, w: i32, h: i32, step: u8, e: f32) {
+    pub(crate) fn paint_choices(&mut self, c: &Canvas, buf: &Surface, w: i32, h: i32, step: u8, e: f32) {
         let k = self.col();
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;

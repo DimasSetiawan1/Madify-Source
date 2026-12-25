@@ -1,12 +1,12 @@
 //! Menu utama, menu konteks, dialog, dan daftar saran alamat.
-use super::*;
+use crate::ui::*;
 
 /// Letak menu: (x, y, tinggi, faktor rapat). `anchor` adalah tepi bawah-kiri
 /// tombol pemicu dalam koordinat layar; `cursor` untuk menu klik kanan (None
 /// bila memakai anchor). Menu diatur sejajar kanan dengan tombol, dibalik ke
 /// atas bila tidak muat di bawah, dan diperkecil hanya bila tidak muat di
 /// kedua arah. Tidak pernah panik: semua batas dijaga `min`/`max` biasa.
-fn place_menu(w: i32, natural_h: i32, anchor: Option<POINT>, cursor: Option<POINT>, work: RECT, gap: i32) -> (i32, i32, i32, f32) {
+pub(crate) fn place_menu(w: i32, natural_h: i32, anchor: Option<POINT>, cursor: Option<POINT>, work: RECT, gap: i32) -> (i32, i32, i32, f32) {
     let need = natural_h.max(1);
     // Titik awal: tepi kanan tombol (sejajar kanan) atau posisi kursor.
     let (mut x, top_y, anchor_bottom) = match (anchor, cursor) {
@@ -224,7 +224,7 @@ impl App {
                     let mut v: Vec<Item> = self.ext_items().into_iter().map(|(id, name, on)| Item { look: Look::Row, glyph: "\u{EA86}", text: name, key: if on { "" } else { "Off" }, on: false, ev: Some(Ev::Ext(ExtEv::Open(id))) }).collect();
                     v.push(sep());
                     v.push(cmd("\u{E713}", "Kelola ekstensi", "", Cmd::Extensions));
-                    self.open_menu(v, 280, 7, Some(Hit::Ext(0, super::ext::PUZZLE)));
+                    self.open_menu(v, 280, 7, Some(Hit::Ext(0, crate::ext::PUZZLE)));
                 }
                 Modal::ExtOne(i) => {
                     if let Some((id, name, on, pinned)) = self.ext_at(i) {
@@ -237,7 +237,7 @@ impl App {
                         v.push(item("\u{E718}", if pinned { "Lepas dari toolbar" } else { "Sematkan ke toolbar" }, "", Some(Ev::Ext(ExtEv::Pin(id.clone())))));
                         v.push(sep());
                         v.push(item("\u{E74D}", "Hapus", "", Some(Ev::Ext(ExtEv::Confirm(id)))));
-                        self.open_menu(v, 240, 8, Some(Hit::Ext(i, super::ext::OPEN)));
+                        self.open_menu(v, 240, 8, Some(Hit::Ext(i, crate::ext::OPEN)));
                     }
                 }
                 Modal::AskExt(id, i) => {
@@ -275,7 +275,7 @@ impl App {
         }
     }
 
-    fn open_menu(&mut self, v: Vec<Item>, width: i32, tag: u8, anchor: Option<Hit>) {
+    pub(crate) fn open_menu(&mut self, v: Vec<Item>, width: i32, tag: u8, anchor: Option<Hit>) {
         // Klik kedua pada tombol yang sama menutup menu, bukan membukanya lagi.
         if self.pop_closed.is_some_and(|(t, at)| t == tag && at.elapsed() < Duration::from_millis(250)) {
             self.pop_closed = None;
@@ -305,7 +305,7 @@ impl App {
     }
 
     /// Letak setiap butir menu.
-    fn menu_rects(&self, v: &[Item], w: i32) -> Vec<RECT> {
+    pub(crate) fn menu_rects(&self, v: &[Item], w: i32) -> Vec<RECT> {
         let s = |n: i32| self.s(n);
         let mut y = s(6);
         let mut out: Vec<RECT> = Vec::with_capacity(v.len());
@@ -404,7 +404,7 @@ impl App {
         let _ = unsafe { SetFocus(Some(edit)) };
     }
 
-    fn open_ask(&mut self, text: String, ok: &'static str, ev: Option<Ev>, cancel: bool) {
+    pub(crate) fn open_ask(&mut self, text: String, ok: &'static str, ev: Option<Ev>, cancel: bool) {
         let text = tr(&text).to_string();
         let w = self.s(430);
         let body = unsafe {
@@ -432,7 +432,7 @@ impl App {
         );
     }
 
-    fn show_pop(&mut self, pop: Pop, p: POINT) {
+    pub(crate) fn show_pop(&mut self, pop: Pop, p: POINT) {
         let (w, h) = (pop.w, pop.h);
         // Dialog dengan kotak EDIT jangan ditangkap tetikusnya, supaya kotaknya bisa diklik.
         let grab = !matches!(pop.kind, Kind::AddMark { .. } | Kind::Rename { .. });
@@ -469,13 +469,13 @@ impl App {
         }
     }
 
-    fn ask_buttons(&self, p: &Pop) -> [RECT; 2] {
+    pub(crate) fn ask_buttons(&self, p: &Pop) -> [RECT; 2] {
         let s = |v: i32| self.s(v);
         let y = p.h - s(56);
         [rect(p.w - s(20) - s(120) - s(10) - s(110), y, s(110), s(38)), rect(p.w - s(20) - s(120), y, s(120), s(38))]
     }
 
-    fn pop_at(&self, x: i32, y: i32) -> i32 {
+    pub(crate) fn pop_at(&self, x: i32, y: i32) -> i32 {
         let Some(p) = &self.pop else { return -1 };
         match &p.kind {
             Kind::Menu(v) => {
@@ -516,7 +516,7 @@ impl App {
         }
     }
 
-    fn pop_choose(&mut self, at: i32) {
+    pub(crate) fn pop_choose(&mut self, at: i32) {
         // Tombol zoom boleh diklik berkali-kali: menunya tetap terbuka.
         if let Some(Kind::Menu(v)) = self.pop.as_ref().map(|p| &p.kind) {
             if let Some(Item { look: Look::Zoom, ev: Some(Ev::Cmd(c)), .. }) = v.get(at as usize) {
@@ -783,12 +783,12 @@ impl App {
 mod tests {
     use super::*;
 
-    fn work() -> RECT {
+    pub(crate) fn work() -> RECT {
         RECT { left: 0, top: 0, right: 1920, bottom: 1040 }
     }
 
     #[test]
-    fn menu_sejajar_kanan_dengan_tombol() {
+    pub(crate) fn menu_sejajar_kanan_dengan_tombol() {
         // Tepi kanan menu sama dengan tepi kanan tombol pemicu.
         let btn = POINT { x: 500, y: 100 };
         let (x, y, h, fit) = place_menu(300, 200, Some(btn), None, work(), 6);
@@ -799,7 +799,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_klik_kanan_di_kursor() {
+    pub(crate) fn menu_klik_kanan_di_kursor() {
         // Klik kanan: tepi kiri menu di posisi kursor.
         let cur = POINT { x: 400, y: 300 };
         let (x, y, h, fit) = place_menu(200, 150, None, Some(cur), work(), 6);
@@ -810,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_membalik_ke_atas_bila_tidak_muat() {
+    pub(crate) fn menu_membalik_ke_atas_bila_tidak_muat() {
         // Tombol di dekat bawah layar: menu muat di atas, balik ke atas ukuran penuh.
         let btn = POINT { x: 600, y: 1000 };
         let (_, y, h, fit) = place_menu(300, 200, Some(btn), None, work(), 6);
@@ -821,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_diperkecil_bila_tidak_muat_kedua_arah() {
+    pub(crate) fn menu_diperkecil_bila_tidak_muat_kedua_arah() {
         // Layar pendek: 300 tinggi, tombol di tengah: tak muat di bawah maupun atas.
         let small = RECT { left: 0, top: 0, right: 800, bottom: 300 };
         let btn = POINT { x: 400, y: 160 };
@@ -832,7 +832,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_tidak_pernah_panic_pada_batas_aneh() {
+    pub(crate) fn menu_tidak_pernah_panic_pada_batas_aneh() {
         // Lebar menu melebihi layar, tinggi nol, dan titik di luar layar tidak boleh panik.
         let tiny = RECT { left: 0, top: 0, right: 10, bottom: 10 };
         let _ = place_menu(500, 0, Some(POINT { x: 9999, y: 9999 }), None, tiny, 6);

@@ -1,5 +1,5 @@
 //! Halaman pengaturan: tampilan, peramban, bahasa, DNS, dan baris setelan yang dipakai halaman lain.
-use super::*;
+use crate::ui::*;
 
 impl App {
     pub(in super::super) fn paint_settings(&mut self, buf: &Surface) {
@@ -234,7 +234,7 @@ impl App {
 
 
     /// Pilihan tema sebagai jendela mini. Mengembalikan tinggi kartunya.
-    fn theme_card(&mut self, c: &Canvas, x: i32, y: i32, w: i32) -> i32 {
+    pub(crate) fn theme_card(&mut self, c: &Canvas, x: i32, y: i32, w: i32) -> i32 {
         let k = self.col();
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
@@ -284,7 +284,7 @@ impl App {
         }
     }
 
-    fn pick_dns(&mut self, i: usize) {
+    pub(crate) fn pick_dns(&mut self, i: usize) {
         let own = DNS.len() - 1;
         if i >= own && (self.set.dns_own.is_empty() || self.set.dns == own) {
             // Alamatnya diketik di kotak alamat, satu-satunya kotak ketik di Madify.
@@ -317,7 +317,7 @@ impl App {
         true
     }
 
-    fn paint_dns(&mut self, c: &Canvas, x: i32, mut y: i32, w: i32) -> i32 {
+    pub(crate) fn paint_dns(&mut self, c: &Canvas, x: i32, mut y: i32, w: i32) -> i32 {
         let k = self.col();
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;

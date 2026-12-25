@@ -1,36 +1,36 @@
 //! Unduhan: angka diambil langsung dari mesin empat kali per detik, kecepatannya dihitung
 //! dari byte yang benar-benar diterima, bukan perkiraan.
-use super::ui::*;
-use super::*;
+use crate::ui::*;
+use crate::app::*;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation;
 
 #[derive(Clone, Copy, PartialEq)]
-enum State { Run, Paused, Done, Stopped }
+pub(crate) enum State { Run, Paused, Done, Stopped }
 
 pub struct Dl {
-    op: Option<ICoreWebView2DownloadOperation>,
+    pub(crate) op: Option<ICoreWebView2DownloadOperation>,
     /// Tab yang memulai unduhan ini (0 untuk entri lama yang dimuat dari disk).
-    tab: u64,
+    pub(crate) tab: u64,
     /// Ditulis ke daftar unduhan di disk (tidak untuk jendela privat dan Tab Bara).
-    keep: bool,
-    path: PathBuf,
-    host: String,
-    got: i64,
-    total: i64,
-    state: State,
-    why: &'static str,
-    marks: VecDeque<(Instant, i64)>,
-    speed: f64,
+    pub(crate) keep: bool,
+    pub(crate) path: PathBuf,
+    pub(crate) host: String,
+    pub(crate) got: i64,
+    pub(crate) total: i64,
+    pub(crate) state: State,
+    pub(crate) why: &'static str,
+    pub(crate) marks: VecDeque<(Instant, i64)>,
+    pub(crate) speed: f64,
     /// Waktu aktif mengunduh, tanpa jeda.
-    active: Duration,
-    last: Instant,
+    pub(crate) active: Duration,
+    pub(crate) last: Instant,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Saved { path: PathBuf, host: String, size: i64 }
+pub(crate) struct Saved { path: PathBuf, host: String, size: i64 }
 
 /// Byte per detik dari jejak (waktu, byte). Saat data berhenti datang, angkanya ikut turun.
-fn rate(m: &VecDeque<(Instant, i64)>, now: Instant) -> f64 {
+pub(crate) fn rate(m: &VecDeque<(Instant, i64)>, now: Instant) -> f64 {
     let (Some(a), Some(b)) = (m.front(), m.back()) else { return 0.0 };
     let quiet = now.duration_since(b.0).as_secs_f64();
     if quiet > 5.0 {
@@ -49,7 +49,7 @@ pub fn size(b: f64) -> String {
     if u == "KB" || v >= 100.0 { format!("{v:.0} {u}") } else { format!("{v:.1} {u}") }
 }
 
-fn left(secs: f64) -> String {
+pub(crate) fn left(secs: f64) -> String {
     let t = secs.ceil().max(1.0) as u64;
     match t {
         0..=59 => trf("{} dtk", &[&t]),
@@ -67,13 +67,13 @@ impl Dl {
         }
     }
 
-    fn name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
-    fn part(&self) -> f32 {
+    pub(crate) fn part(&self) -> f32 {
         if self.state == State::Done { 1.0 } else if self.total > 0 { (self.got as f32 / self.total as f32).clamp(0.0, 1.0) } else { 0.0 }
     }
-    fn poll(&mut self) {
+    pub(crate) fn poll(&mut self) {
         let Some(op) = &self.op else { return };
         let now = Instant::now();
         let r = engine::dl_read(op);
@@ -107,7 +107,7 @@ impl Dl {
         self.state = state;
         self.speed = if state == State::Run { rate(&self.marks, now) } else { 0.0 };
     }
-    fn info(&self) -> String {
+    pub(crate) fn info(&self) -> String {
         let (got, total, speed) = (size(self.got as f64), size(self.total as f64), size(self.speed));
         match self.state {
             State::Run if self.total > 0 && self.speed > 0.0 => {
@@ -149,7 +149,7 @@ impl App {
         }
     }
 
-    fn save_dls(&mut self) {
+    pub(crate) fn save_dls(&mut self) {
         let v: Vec<Saved> = self.dls.items.iter().filter(|d| d.keep && d.state == State::Done)
             .map(|d| Saved { path: d.path.clone(), host: d.host.clone(), size: d.got }).collect();
         let v = &v[v.len().saturating_sub(100)..];
@@ -221,17 +221,17 @@ impl App {
 }
 
 impl Dls {
-    fn running(&self) -> bool {
+    pub(crate) fn running(&self) -> bool {
         self.items.iter().any(|d| d.state == State::Run)
     }
 
-    fn count(&self, tab: u64) -> i32 {
+    pub(crate) fn count(&self, tab: u64) -> i32 {
         self.items.iter().filter(|d| d.tab == tab && d.state == State::Run).count() as i32
     }
 
     /// Perbarui unduhan yang masih memegang operasi COM. Mengembalikan `true` bila ada
     /// unduhan yang baru saja selesai (perlu disimpan ke disk).
-    fn poll(&mut self) -> bool {
+    pub(crate) fn poll(&mut self) -> bool {
         let mut done = false;
         for d in self.items.iter_mut().filter(|d| d.op.is_some()) {
             d.poll();
@@ -376,7 +376,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kecepatan_asli() {
+    pub(crate) fn kecepatan_asli() {
         let t = Instant::now();
         let at = |ms: u64| t + Duration::from_millis(ms);
         // 2 MB per detik, dicatat tiap 500 ms
@@ -389,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn tulisan_ukuran() {
+    pub(crate) fn tulisan_ukuran() {
         assert_eq!(size(512.0 * 1024.0), "512 KB");
         assert_eq!(size(12.34 * 1048576.0), "12.3 MB");
         assert_eq!(size(2.5 * 1073741824.0), "2.5 GB");
@@ -403,7 +403,7 @@ mod tests {
         assert_eq!(left(3700.0), "1 h 1 min");
     }
 
-    fn dl(tab: u64, state: State) -> Dl {
+    pub(crate) fn dl(tab: u64, state: State) -> Dl {
         Dl {
             op: None, tab, keep: false, path: PathBuf::new(), host: String::new(), got: 0, total: 0,
             state, why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
@@ -411,10 +411,10 @@ mod tests {
     }
 
     #[test]
-    fn hitung_unduhan_per_tab() {
+    pub(crate) fn hitung_unduhan_per_tab() {
         let dls = [dl(7, State::Run), dl(7, State::Run), dl(7, State::Done), dl(7, State::Paused),
             dl(8, State::Run), dl(0, State::Run)];
-        let mut app = super::super::tests::app();
+        let mut app = crate::app::tests::app();
         app.dls.items = Vec::from(dls);
         // Hanya unduhan yang benar-benar berjalan yang dihitung.
         assert_eq!(app.dl_count(7), 2);
@@ -425,10 +425,10 @@ mod tests {
     }
 
     #[test]
-    fn poll_melepas_op_yang_berhenti() {
+    pub(crate) fn poll_melepas_op_yang_berhenti() {
         // Unduhan yang berhenti (Stopped) harus melepas pegangan COM-nya,
         // tanpa mengubah statusnya menjadi selesai.
-        let mut app = super::super::tests::app();
+        let mut app = crate::app::tests::app();
         app.dls.items = vec![dl(3, State::Stopped)];
         app.dl_poll();
         assert!(matches!(app.dls.items[0].state, State::Stopped));

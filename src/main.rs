@@ -2,10 +2,15 @@
 //! Madify: browser ringan untuk Windows. Jendela, tab, dan semua halaman bawaan
 //! digambar langsung oleh Rust; WebView2 hanya dinyalakan saat ada situs yang dibuka.
 mod app;
+mod dl;
+mod ext;
+mod intro;
+mod ui;
 mod crx;
 mod engine;
-#[path = "ui_tokens.rs"]
-mod gfx_tokens;
+mod gfx_tokens {
+    pub use crate::ui::tokens::*;
+}
 mod gfx;
 mod google;
 mod lang;
