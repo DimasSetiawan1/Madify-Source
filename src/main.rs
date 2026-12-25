@@ -3,19 +3,14 @@
 //! digambar langsung oleh Rust; WebView2 hanya dinyalakan saat ada situs yang dibuka.
 mod app;
 mod services;
+pub(crate) use services::{crx, google, scene, shell, store, update};
 mod ui;
-mod crx;
 mod engine;
 mod gfx_tokens {
     pub use crate::ui::tokens::*;
 }
 mod gfx;
-mod google;
 mod lang;
-mod scene;
-mod shell;
-mod store;
-mod update;
 
 use app::{dispatch, drain, key_to_cmd, App, Ev, APP, MAIN, SETTING_TEXT, WM_DRAIN};
 use std::collections::hash_map::DefaultHasher;

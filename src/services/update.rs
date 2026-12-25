@@ -5,19 +5,19 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-pub(super) struct State {
-    pub(super) news: Option<News>,
-    pub(super) fetching: bool,
+pub(crate) struct State {
+    pub(crate) news: Option<News>,
+    pub(crate) fetching: bool,
     upd: Option<Receiver<Msg>>,
     asked: Option<Instant>,
 }
 
 impl State {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { news: None, fetching: false, upd: None, asked: None }
     }
 
-    pub(super) fn update_job(&mut self, hwnd: isize, f: impl FnOnce() -> Option<Msg> + Send + 'static) {
+    pub(crate) fn update_job(&mut self, hwnd: isize, f: impl FnOnce() -> Option<Msg> + Send + 'static) {
         let (tx, rx) = std::sync::mpsc::channel();
         self.upd = Some(rx);
         std::thread::spawn(move || {
@@ -31,7 +31,7 @@ impl State {
         });
     }
 
-    pub(super) fn ask(&mut self, private: bool, enabled: bool) -> bool {
+    pub(crate) fn ask(&mut self, private: bool, enabled: bool) -> bool {
         let due = self.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(6 * 3600));
         if private || !enabled || !due || self.fetching || crate::store::package().is_some() {
             return false;
@@ -40,7 +40,7 @@ impl State {
         true
     }
 
-    pub(super) fn take_message(&mut self) -> Option<Msg> {
+    pub(crate) fn take_message(&mut self) -> Option<Msg> {
         self.upd.as_ref().and_then(|r| r.try_recv().ok())
     }
 }
