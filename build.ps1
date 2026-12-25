@@ -3,7 +3,12 @@ param([switch]$Test)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "$PSScriptRoot\target" }
-function Invoke-Cargo { cargo @args; if ($LASTEXITCODE) { throw "cargo $args failed" } }
+function Invoke-Cargo {
+  $old = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try { & cargo @args 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.ToString() } else { $_ } } } finally { $ErrorActionPreference = $old }
+  if ($LASTEXITCODE) { throw "cargo $args failed" }
+}
 
 # Keep local folder names out of the released programs.
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$HOME\.cargo" }
