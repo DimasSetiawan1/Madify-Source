@@ -224,7 +224,7 @@ impl App {
                     let mut v: Vec<Item> = self.ext_items().into_iter().map(|(id, name, on)| Item { look: Look::Row, glyph: "\u{EA86}", text: name, key: if on { "" } else { "Off" }, on: false, ev: Some(Ev::Ext(ExtEv::Open(id))) }).collect();
                     v.push(sep());
                     v.push(cmd("\u{E713}", "Kelola ekstensi", "", Cmd::Extensions));
-                    self.open_menu(v, 280, 7, Some(Hit::Ext(0, crate::ext::PUZZLE)));
+                    self.open_menu(v, 280, 7, Some(Hit::Ext(0, crate::services::ext::PUZZLE)));
                 }
                 Modal::ExtOne(i) => {
                     if let Some((id, name, on, pinned)) = self.ext_at(i) {
@@ -237,7 +237,7 @@ impl App {
                         v.push(item("\u{E718}", if pinned { "Lepas dari toolbar" } else { "Sematkan ke toolbar" }, "", Some(Ev::Ext(ExtEv::Pin(id.clone())))));
                         v.push(sep());
                         v.push(item("\u{E74D}", "Hapus", "", Some(Ev::Ext(ExtEv::Confirm(id)))));
-                        self.open_menu(v, 240, 8, Some(Hit::Ext(i, crate::ext::OPEN)));
+                        self.open_menu(v, 240, 8, Some(Hit::Ext(i, crate::services::ext::OPEN)));
                     }
                 }
                 Modal::AskExt(id, i) => {

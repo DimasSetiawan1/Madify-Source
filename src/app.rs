@@ -26,7 +26,8 @@ pub(crate) use windows::Win32::UI::Controls::SetWindowTheme;
 pub(crate) use windows::Win32::UI::Input::KeyboardAndMouse::*;
 pub(crate) use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::{dl, ext, intro, ui};
+use crate::services::{dl, ext, intro};
+use crate::ui;
 
 thread_local! {
     pub static APP: RefCell<Option<App>> = const { RefCell::new(None) };

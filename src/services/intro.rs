@@ -36,7 +36,7 @@ pub(crate) fn bounce(t: f32) -> f32 {
 impl App {
     // ---- akun ----
 
-    pub(super) fn load_account(&mut self) {
+    pub(crate) fn load_account(&mut self) {
         if !self.private {
             self.account = load(&self.dir, "akun.json");
             self.load_photo();
@@ -47,11 +47,11 @@ impl App {
         self.photo = self.account.as_ref().and_then(|_| Image::from_file(&self.dir.join("akun-foto"))).map(Rc::new);
     }
 
-    pub(super) fn first_name(&self) -> Option<&str> {
+    pub(crate) fn first_name(&self) -> Option<&str> {
         self.account.as_ref().and_then(|a| a.name.split_whitespace().next())
     }
 
-    pub(super) fn login(&mut self) {
+    pub(crate) fn login(&mut self) {
         let Some(cfg) = google::config(&self.dir) else {
             self.modals.push(Modal::Msg(
                 tr("Login Google butuh berkas google.json dari Google Cloud di samping Madify.exe. Langkahnya ada di README.md.").into(),
@@ -71,7 +71,7 @@ impl App {
         });
     }
 
-    pub(super) fn login_done(&mut self) {
+    pub(crate) fn login_done(&mut self) {
         let Some(r) = self.login.as_ref().and_then(|l| l.rx.try_recv().ok()) else { return };
         self.login = None;
         match r {
@@ -87,7 +87,7 @@ impl App {
         }
     }
 
-    pub(super) fn logout(&mut self) {
+    pub(crate) fn logout(&mut self) {
         self.account = None;
         self.photo = None;
         for f in ["akun.json", "akun-foto"] {
@@ -95,7 +95,7 @@ impl App {
         }
     }
 
-    pub(super) fn avatar(&self, c: &Canvas, r: &RECT) {
+    pub(crate) fn avatar(&self, c: &Canvas, r: &RECT) {
         let (ga, gb) = self.grad();
         let half = (r.right - r.left) / 2;
         c.round2(r, half, ga, gb);
@@ -107,7 +107,7 @@ impl App {
     }
 
     /// Kartu akun, dipakai di pengaturan dan di sambutan. Tingginya 104.
-    pub(super) fn account_card(&mut self, c: &Canvas, r: RECT) {
+    pub(crate) fn account_card(&mut self, c: &Canvas, r: RECT) {
         let k = self.col();
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
@@ -134,19 +134,19 @@ impl App {
 
     // ---- sambutan ----
 
-    pub(super) fn intro_start(&mut self) {
+    pub(crate) fn intro_start(&mut self) {
         self.intro = Some(Intro { step: 0, since: Instant::now() });
         self.scroll = 0;
         let _ = unsafe { SetFocus(Some(self.hwnd)) };
     }
 
     /// Benar selama ada yang bergerak cepat; percikan bara di layar pertama cukup 30 gambar per detik.
-    pub(super) fn intro_moving(&self) -> bool {
+    pub(crate) fn intro_moving(&self) -> bool {
         self.intro.as_ref().is_some_and(|i| i.since.elapsed() < Duration::from_millis(if i.step == 0 { 2600 } else { 500 }))
     }
 
     /// 0 = lanjut, 1 = kembali, 2 = lewati semua.
-    pub(super) fn intro_go(&mut self, how: u8) {
+    pub(crate) fn intro_go(&mut self, how: u8) {
         let Some(i) = &mut self.intro else { return };
         match (how, i.step) {
             (0, 0..=2) => i.step += 1,
@@ -162,7 +162,7 @@ impl App {
         i.since = Instant::now();
     }
 
-    pub(super) fn paint_intro(&mut self, buf: &Surface) {
+    pub(crate) fn paint_intro(&mut self, buf: &Surface) {
         let Some(i) = &self.intro else { return };
         let (step, t) = (i.step, i.since.elapsed().as_secs_f32());
         let (w, h) = (buf.w, buf.h);

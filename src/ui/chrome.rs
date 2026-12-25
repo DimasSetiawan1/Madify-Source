@@ -186,7 +186,7 @@ impl App {
             // Di jendela sempit alamatnya lebih penting daripada tombolnya.
             if o.right - o.left > bw + s(140) {
                 let r = rect(o.right - tail - bw, o.top + s(4), bw, o.bottom - o.top - s(8));
-                let hit = Hit::Ext(0, crate::ext::INSTALL);
+                let hit = Hit::Ext(0, crate::services::ext::INSTALL);
                 let main = label != "Terpasang";
                 if main {
                     c.round(&r, (r.bottom - r.top) / 2, op(ac));
@@ -209,7 +209,7 @@ impl App {
                 let bx = px + (idx as i32) * s(34);
                 self.paint_ext_pin(&c, rect(bx, y, s(34), s(34)), i, on);
             }
-            self.button(&c, rect(px + n * s(34) + s(GAP_BTN), y, s(34), s(34)), "\u{EA86}", Hit::Ext(0, crate::ext::PUZZLE), true, None);
+            self.button(&c, rect(px + n * s(34) + s(GAP_BTN), y, s(34), s(34)), "\u{EA86}", Hit::Ext(0, crate::services::ext::PUZZLE), true, None);
         }
         if pw > 0 {
             self.paint_dl_pill(&c, rect(ax - s(GAP) - pw, y, pw - s(6), b));

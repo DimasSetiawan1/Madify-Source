@@ -22,11 +22,11 @@ pub(crate) struct Saved {
 }
 
 pub struct Ext {
-    pub(super) id: String,
-    pub(super) on: bool,
-    pub(super) gone: bool,
-    pub(super) pin: bool,
-    pub(super) info: Info,
+    pub(crate) id: String,
+    pub(crate) on: bool,
+    pub(crate) gone: bool,
+    pub(crate) pin: bool,
+    pub(crate) info: Info,
     pub(crate) icon: Option<Image>,
 }
 
@@ -39,18 +39,18 @@ pub struct ExtPop {
     pub(crate) top: i32,
 }
 
-pub(super) struct State {
-    pub(super) exts: Vec<Ext>,
-    pub(super) pop: Option<ExtPop>,
-    pub(super) busy: Option<String>,
-    pub(super) synced: bool,
-    pub(super) asked: Option<Instant>,
-    pub(super) tx: std::sync::mpsc::Sender<crx::Msg>,
-    pub(super) rx: std::sync::mpsc::Receiver<crx::Msg>,
+pub(crate) struct State {
+    pub(crate) exts: Vec<Ext>,
+    pub(crate) pop: Option<ExtPop>,
+    pub(crate) busy: Option<String>,
+    pub(crate) synced: bool,
+    pub(crate) asked: Option<Instant>,
+    pub(crate) tx: std::sync::mpsc::Sender<crx::Msg>,
+    pub(crate) rx: std::sync::mpsc::Receiver<crx::Msg>,
 }
 
 impl State {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
         Self { exts: vec![], pop: None, busy: None, synced: false, asked: None, tx, rx }
     }
@@ -63,16 +63,16 @@ impl Drop for ExtPop {
     }
 }
 
-pub(super) const SWITCH: u8 = 1;
-pub(super) const REMOVE: u8 = 2;
-pub(super) const INSTALL: u8 = 3;
-pub(super) const SHOP: u8 = 4;
-pub(super) const PUZZLE: u8 = 5;
-pub(super) const OPTIONS: u8 = 6;
+pub(crate) const SWITCH: u8 = 1;
+pub(crate) const REMOVE: u8 = 2;
+pub(crate) const INSTALL: u8 = 3;
+pub(crate) const SHOP: u8 = 4;
+pub(crate) const PUZZLE: u8 = 5;
+pub(crate) const OPTIONS: u8 = 6;
 /// Klik ikon ekstensi di toolbar: buka jendela kecilnya.
-pub(super) const OPEN: u8 = 7;
+pub(crate) const OPEN: u8 = 7;
 /// Sematkan / lepas ikon ekstensi dari toolbar.
-pub(super) const PIN: u8 = 8;
+pub(crate) const PIN: u8 = 8;
 
 /// Jalankan pekerjaan ekstensi di utas pemanggil; paniknya ditangkap dan diubah menjadi
 /// pesan gagal supaya `ext_busy` tidak pernah terkunci selamanya.
@@ -82,7 +82,7 @@ pub(crate) fn run_job(f: impl FnOnce() -> Option<crx::Msg>) -> Option<crx::Msg> 
 }
 
 impl App {
-    pub(super) fn load_exts(&mut self) {
+    pub(crate) fn load_exts(&mut self) {
         if self.private {
             return;
         }
@@ -115,7 +115,7 @@ impl App {
     }
 
     /// Samakan ekstensi di mesin web dengan daftar kita. Butuh satu tab situs yang menyala.
-    pub(super) fn sync_exts(&mut self) {
+    pub(crate) fn sync_exts(&mut self) {
         if self.extension.exts.is_empty() || self.private {
             return;
         }
@@ -139,7 +139,7 @@ impl App {
     /// Paket ekstensi (`.crx`) yang ditangkap saat mulai diunduh tidak masuk ke halaman
     /// Unduhan: alurnya sama dengan tombol "Pasang di Madify" di Chrome Web Store, hanya
     /// saja paketnya sudah diunduh mesin ke folder data sehingga tidak diunduh dua kali.
-    pub(super) fn crx_download(&mut self, id: String) {
+    pub(crate) fn crx_download(&mut self, id: String) {
         if self.live_exts().any(|(_, e)| e.id == id) {
             return self.open_page(Page::Extensions);
         }
@@ -160,7 +160,7 @@ impl App {
     }
 
     /// Cari versi baru ekstensi sekali sehari.
-    pub(super) fn refresh_exts(&mut self) {
+    pub(crate) fn refresh_exts(&mut self) {
         let due = self.extension.asked.is_none_or(|t| t.elapsed() > Duration::from_secs(24 * 3600));
         if self.private || !self.set.updates || !due || self.extension.exts.iter().all(|e| e.gone) {
             return;
@@ -173,7 +173,7 @@ impl App {
         });
     }
 
-    pub(super) fn ext_msg(&mut self) {
+    pub(crate) fn ext_msg(&mut self) {
         while let Ok(m) = self.extension.rx.try_recv() {
             self.extension.busy = None;
             match m {
@@ -183,7 +183,7 @@ impl App {
         }
     }
 
-    pub(super) fn ext_event(&mut self, ev: ExtEv) {
+    pub(crate) fn ext_event(&mut self, ev: ExtEv) {
         match ev {
             ExtEv::Install(id) => {
                 let (dir, key) = (self.dir.clone(), id.clone());
@@ -249,7 +249,7 @@ impl App {
         }
     }
 
-    pub(super) fn ext_act(&mut self, i: usize, what: u8) {
+    pub(crate) fn ext_act(&mut self, i: usize, what: u8) {
         match what {
             INSTALL => {
                 let Some(id) = crx::store_id(&self.cur().url).map(String::from) else { return };
@@ -325,7 +325,7 @@ impl App {
         }
     }
 
-    pub(super) fn ext_view(&mut self, ctl: ICoreWebView2Controller) {
+    pub(crate) fn ext_view(&mut self, ctl: ICoreWebView2Controller) {
         let (Some(p), Some(env)) = (&mut self.extension.pop, &self.env) else {
             let _ = unsafe { ctl.Close() };
             return;
@@ -341,7 +341,7 @@ impl App {
         }
     }
 
-    pub(super) fn ext_loaded(&mut self) {
+    pub(crate) fn ext_loaded(&mut self) {
         if let Some(v) = self.extension.pop.as_ref().and_then(|p| p.view.as_ref()) {
             v.measure(120);
             v.measure(900);
@@ -366,7 +366,7 @@ impl App {
     // ---- tampilan ----
 
     /// Lebar gugus ekstensi di toolbar: tombol puzzle + satu ikon per ekstensi tersemat.
-    pub(super) fn ext_w(&self) -> i32 {
+    pub(crate) fn ext_w(&self) -> i32 {
         if self.live_exts().next().is_some() {
             self.s(38) + self.ext_bar().len() as i32 * self.s(34)
         } else {
@@ -375,22 +375,22 @@ impl App {
     }
 
     /// Ekstensi yang ikonnya tampil di toolbar (tersemat), dengan nomor urut dan status aktif.
-    pub(super) fn ext_bar(&self) -> Vec<(usize, bool)> {
+    pub(crate) fn ext_bar(&self) -> Vec<(usize, bool)> {
         self.live_exts().filter(|(_, e)| e.pin).map(|(i, e)| (i, e.on)).collect()
     }
 
     /// Ikon asli ekstensi ke-i, bila berhasil dimuat dari manifest.
-    pub(super) fn ext_icon(&self, i: usize) -> Option<&Image> {
+    pub(crate) fn ext_icon(&self, i: usize) -> Option<&Image> {
         self.extension.exts.get(i).and_then(|e| e.icon.as_ref())
     }
 
     /// Data satu ekstensi untuk menu klik-kanan: (id, nama, aktif, tersemat).
-    pub(super) fn ext_at(&self, i: usize) -> Option<(String, String, bool, bool)> {
+    pub(crate) fn ext_at(&self, i: usize) -> Option<(String, String, bool, bool)> {
         self.extension.exts.get(i).filter(|e| !e.gone).map(|e| (e.id.clone(), e.info.name.clone(), e.on, e.pin))
     }
 
     /// Tombol pasang di kotak alamat, saat halaman ekstensi di Chrome Web Store terbuka.
-    pub(super) fn ext_offer(&self) -> Option<&'static str> {
+    pub(crate) fn ext_offer(&self) -> Option<&'static str> {
         let t = &self.tabs[self.active];
         if self.private || t.page != Page::Web {
             return None;
@@ -405,11 +405,11 @@ impl App {
         })
     }
 
-    pub(super) fn ext_items(&self) -> Vec<(String, String, bool)> {
+    pub(crate) fn ext_items(&self) -> Vec<(String, String, bool)> {
         self.live_exts().map(|(_, e)| (e.id.clone(), e.info.name.clone(), e.on)).collect()
     }
 
-    pub(super) fn paint_exts(&mut self, buf: &Surface) {
+    pub(crate) fn paint_exts(&mut self, buf: &Surface) {
         let c = Canvas::new(buf.dc);
         let k = self.col();
         let dpi = self.dpi;

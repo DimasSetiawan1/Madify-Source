@@ -263,7 +263,7 @@ impl App {
     /// Ikon satu ekstensi tersemat di toolbar: latar saat disorot, lalu ikon aslinya.
     pub(super) fn paint_ext_pin(&mut self, c: &Canvas, r: RECT, i: usize, on: bool) {
         let k = self.col();
-        let hit = Hit::Ext(i, crate::ext::OPEN);
+        let hit = Hit::Ext(i, crate::services::ext::OPEN);
         let g = self.glow(hit);
         if g > 0.0 {
             let press = if self.pressed == Some(hit) { self.s(2) } else { 0 };

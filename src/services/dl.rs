@@ -60,7 +60,7 @@ pub(crate) fn left(secs: f64) -> String {
 
 impl Dl {
     #[cfg(test)]
-    pub(super) fn running_for_test(tab: u64) -> Self {
+    pub(crate) fn running_for_test(tab: u64) -> Self {
         Self {
             op: None, tab, keep: false, path: PathBuf::new(), host: String::new(), got: 0, total: 0, state: State::Run,
             why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
@@ -127,17 +127,17 @@ impl Dl {
 /// Keadaan fitur unduhan: daftar unduhan sesi ini beserta aturan yang mengurusnya.
 /// `App` hanya menyimpan struct ini dan meneruskan kejadian ke method-nya.
 pub struct Dls {
-    pub(super) items: Vec<Dl>,
+    pub(crate) items: Vec<Dl>,
 }
 
 impl Dls {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self { items: vec![] }
     }
 }
 
 impl App {
-    pub(super) fn load_dls(&mut self) {
+    pub(crate) fn load_dls(&mut self) {
         if self.private {
             return;
         }
@@ -158,7 +158,7 @@ impl App {
         }
     }
 
-    pub(super) fn dl_new(&mut self, tab: u64, op: ICoreWebView2DownloadOperation) {
+    pub(crate) fn dl_new(&mut self, tab: u64, op: ICoreWebView2DownloadOperation) {
         let i = self.index(tab);
         let keep = !self.private && i.is_none_or(|i| self.tabs[i].burn.is_none());
         let mut d = Dl {
@@ -169,24 +169,24 @@ impl App {
         self.dls.items.push(d);
     }
 
-    pub(super) fn dl_running(&self) -> bool {
+    pub(crate) fn dl_running(&self) -> bool {
         self.dls.running()
     }
 
     /// Jumlah unduhan yang sedang berjalan untuk satu tab. Dihitung langsung dari daftar
     /// unduhan (yang diperbarui `dl_poll`), bukan dari penghitung kejadian.
-    pub(super) fn dl_count(&self, tab: u64) -> i32 {
+    pub(crate) fn dl_count(&self, tab: u64) -> i32 {
         self.dls.count(tab)
     }
 
     /// Perbarui semua unduhan yang belum selesai.
-    pub(super) fn dl_poll(&mut self) {
+    pub(crate) fn dl_poll(&mut self) {
         if self.dls.poll() {
             self.save_dls();
         }
     }
 
-    pub(super) fn dl_act(&mut self, i: usize, what: u8) {
+    pub(crate) fn dl_act(&mut self, i: usize, what: u8) {
         let Some(d) = self.dls.items.get_mut(i) else { return };
         match (what, &d.op) {
             (0 | 3, _) if !d.path.exists() => self.modals.push(Modal::Msg(tr("Berkasnya sudah tidak ada di folder unduhan.").into())),
@@ -251,12 +251,12 @@ impl Dls {
 impl App {
 
     /// Lebar pil unduhan di toolbar; 0 bila tidak ada unduhan pada sesi ini.
-    pub(super) fn dl_pill_w(&self, w: i32) -> i32 {
+    pub(crate) fn dl_pill_w(&self, w: i32) -> i32 {
         let show = self.dls.items.iter().any(|d| d.op.is_some() || d.active > Duration::ZERO);
         if show && w > self.s(700) { self.s(150) } else { 0 }
     }
 
-    pub(super) fn paint_dl_pill(&mut self, c: &Canvas, r: RECT) {
+    pub(crate) fn paint_dl_pill(&mut self, c: &Canvas, r: RECT) {
         let k = self.col();
         let s = |v: i32| self.s(v);
         let g = self.glow(Hit::Downloads);
@@ -279,7 +279,7 @@ impl App {
         self.hits.push((r, Hit::Downloads));
     }
 
-    pub(super) fn paint_downloads(&mut self, buf: &Surface) {
+    pub(crate) fn paint_downloads(&mut self, buf: &Surface) {
         let c = Canvas::new(buf.dc);
         let k = self.col();
         let dpi = self.dpi;
