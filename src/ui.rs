@@ -7,6 +7,7 @@ mod home;
 mod settings;
 mod list;
 mod chrome;
+mod widgets;
 pub mod tokens;
 
 /// Token desain (warna, radius, jarak) ada di `ui/tokens.rs`, tersedia lewat `super::*`.
@@ -242,153 +243,68 @@ impl App {
         rect(left, s(TAB_H + EDGE), (w - left - s(EDGE)).max(0), (bottom - s(TAB_H + EDGE)).max(0))
     }
 
-    pub(super) fn button(&mut self, c: &Canvas, r: RECT, glyph: &str, h: Hit, enabled: bool, color: Option<u32>) {
-        let k = self.col();
-        let d = self.s(ICON);
-        let gr = rect(r.left + (r.right - r.left - d) / 2, r.top + (r.bottom - r.top - d) / 2, d, d);
-        if enabled {
-            let g = self.glow(h);
-            let down = self.pressed == Some(h);
-            if g > 0.0 || down {
-                let press = if down { self.s(2) } else { 0 };
-                let bg = if down { k.press } else { k.hover };
-                c.round(&inset(&r, press), self.rs(R_CHIP), ((g.max(if down { 1.0 } else { 0.0 }) * 255.0) as u32) << 24 | bg);
-            }
-            self.hits.push((r, h));
+    pub(super) fn ui_style(&self) -> widgets::Style<'_> {
+        widgets::Style {
+            k: self.col(),
+            fonts: &self.fonts,
+            dpi: self.dpi,
+            accent: self.ac(),
+            grad: self.grad(),
+            pressed: self.pressed,
+            anim: &self.anim,
         }
-        let fg = if enabled { lerp(color.unwrap_or(k.text), self.ac(), self.glow(h) * 0.55) } else { k.faint };
-        c.text(glyph, &gr, &self.fonts.icon, fg, CENTER);
+    }
+
+    pub(super) fn button(&mut self, c: &Canvas, r: RECT, glyph: &str, h: Hit, enabled: bool, color: Option<u32>) {
+        let ev = { widgets::button(&self.ui_style(), c, r, glyph, h, enabled, color) };
+        if let Some(ev) = ev {
+            self.hits.push(ev);
+        }
     }
 
     /// Ikon satu ekstensi tersemat di toolbar: latar saat disorot, lalu ikon aslinya.
     pub(super) fn paint_ext_pin(&mut self, c: &Canvas, r: RECT, i: usize, on: bool) {
-        let k = self.col();
-        let hit = Hit::Ext(i, crate::services::ext::OPEN);
-        let g = self.glow(hit);
-        if g > 0.0 {
-            let press = if self.pressed == Some(hit) { self.s(2) } else { 0 };
-            c.round(&inset(&r, press), self.rs(R_CHIP), ((g * 255.0) as u32) << 24 | k.hover);
-        }
-        self.hits.push((r, hit));
-        let cy = (r.top + r.bottom) / 2;
-        let d = self.s(20);
-        let ir = rect(r.left + (r.right - r.left - d) / 2, cy - d / 2, d, d);
-        match self.ext_icon(i) {
-            Some(m) => c.image_round(m, &ir, self.s(5)),
-            None => c.text("\u{EA86}", &r, &self.fonts.icon, if on { k.text } else { k.dim }, CENTER),
-        }
-        // Ekstensi yang dimatikan tampil redup.
-        if !on {
-            c.round(&ir, self.s(5), 0x9e << 24 | (k.bar & 0xffffff));
-        }
+        let ev = {
+            let icon = self.ext_icon(i);
+            let hit = Hit::Ext(i, crate::services::ext::OPEN);
+            widgets::ext_pin(&self.ui_style(), c, r, icon, on, hit)
+        };
+        self.hits.push(ev);
     }
 
     /// Tombol pil. `main` memakai gradasi aksen.
     pub(super) fn pill(&mut self, c: &Canvas, r: RECT, glyph: &str, text: &str, h: Hit, main: bool) {
-        let text = tr(text);
-        let k = self.col();
-        let g = self.glow(h);
-        let (a, b) = self.grad();
-        let rad = (r.bottom - r.top) / 2;
-        let r = if self.pressed == Some(h) { inset(&r, self.s(1)) } else { r };
-        if main {
-            if g > 0.0 {
-                let e = self.s(3);
-                c.round2(&inset(&r, -e), rad + e, ((g * 70.0) as u32) << 24 | a & 0xffffff, ((g * 70.0) as u32) << 24 | b & 0xffffff);
-            }
-            c.round2(&r, rad, a, b);
-        } else {
-            c.round(&r, rad, op(lerp(k.hover, self.ac(), g * 0.35)));
-            c.round(&inset(&r, 1), rad, op(lerp(lerp(k.field, k.hover, 0.5), k.hover, g)));
-        }
-        let fg = if main { 0xffffff } else { k.text };
-        let tw = c.text_width(text, &self.fonts.semi);
-        let gw = if glyph.is_empty() { 0 } else { self.s(24) };
-        let x = (r.left + r.right - tw - gw) / 2;
-        if gw > 0 {
-            c.text(glyph, &rect(x, r.top, self.s(16), r.bottom - r.top), &self.fonts.icon, fg, CENTER);
-        }
-        c.text(text, &rect(x + gw, r.top, tw + self.s(4), r.bottom - r.top), &self.fonts.semi, fg, LEFT);
-        self.hits.push((r, h));
+        let ev = { widgets::pill(&self.ui_style(), c, r, glyph, text, h, main) };
+        self.hits.push(ev);
     }
 
     pub(super) fn toggle(&self, c: &Canvas, right: i32, cy: i32, i: usize) {
-        let k = self.col();
-        let (s, v) = (|n: i32| self.s(n), self.tog[i]);
-        let r = rect(right - s(46), cy - s(13), s(46), s(26));
-        c.round(&r, s(13), op(lerp(k.hover, k.dim, 0.35)));
-        let (a, b) = self.grad();
-        let al = ((v * 255.0) as u32) << 24;
-        c.round2(&r, s(13), al | a & 0xffffff, al | b & 0xffffff);
-        let x = r.left + s(3) + (s(20) as f32 * v) as i32;
-        c.round(&rect(x, r.top + s(4), s(20), s(20)), s(10), 0x33000000);
-        c.round(&rect(x, r.top + s(3), s(20), s(20)), s(10), 0xffff_ffff);
+        widgets::toggle(&self.ui_style(), c, right, cy, self.tog[i]);
     }
 
     /// Pilihan bersegmen. Mengembalikan tepi kirinya.
     pub(super) fn segments(&mut self, c: &Canvas, right: i32, cy: i32, labels: &[&str], sel: usize, key: u8) -> i32 {
-        let k = self.col();
-        let dpi = self.dpi;
-        let s = move |v: i32| v * dpi / 96;
-        let ws: Vec<i32> = labels.iter().map(|l| c.text_width(tr(l), &self.fonts.semi) + s(26)).collect();
-        let total: i32 = ws.iter().sum::<i32>() + s(8);
-        let r = rect(right - total, cy - s(18), total, s(36));
-        c.round(&r, s(18), op(k.page));
-        let mut x = r.left + s(4);
-        let (a, b) = self.grad();
-        for (i, l) in labels.iter().enumerate() {
-            let h = Hit::Set(key, i as u8);
-            let p = rect(x, r.top + s(4), ws[i], s(28));
-            let g = self.glow(h);
-            if i == sel {
-                c.round2(&p, self.rs(R_ROW), a, b);
-            } else if g > 0.0 {
-                c.round(&p, self.rs(R_ROW), ((g * 255.0) as u32) << 24 | k.hover);
-            }
-            c.text(tr(l), &p, &self.fonts.semi, if i == sel { 0xffffff } else { lerp(k.dim, k.text, g) }, CENTER);
-            self.hits.push((p, h));
-            x += ws[i];
-        }
-        r.left
+        let (left, evs) = { widgets::segments(&self.ui_style(), c, right, cy, labels, sel, key) };
+        self.hits.extend(evs);
+        left
     }
 
     pub(super) fn card(&self, c: &Canvas, r: &RECT, g: f32) {
-        let k = self.col();
-        c.round(r, self.rs(R_CARD), op(lerp(k.hover, self.ac(), g * 0.4)));
-        c.round(&inset(r, 1), self.s(15), op(lerp(k.field, k.hover, g * 0.35)));
+        widgets::card(&self.ui_style(), c, r, g);
     }
 
     /// Ikon dalam kotak bulat berwarna aksen transparan.
     pub(super) fn chip(&self, c: &Canvas, x: i32, cy: i32, d: i32, glyph: &str) {
-        let (a, b) = self.grad();
-        let r = rect(x, cy - d / 2, d, d);
-        c.round2(&r, d / 3, 0x38 << 24 | a & 0xffffff, 0x38 << 24 | b & 0xffffff);
-        c.text(glyph, &r, &self.fonts.icon, self.ac(), CENTER);
+        widgets::chip(&self.ui_style(), c, x, cy, d, glyph);
     }
 
     /// Kartu baris pengaturan: ikon, judul, keterangan. `end` = batas kanan teks.
     pub(super) fn row_card(&self, c: &Canvas, r: RECT, glyph: &str, title: &str, sub: &str, end: i32, g: f32) {
-        let k = self.col();
-        let s = |v: i32| self.s(v);
-        self.card(c, &r, g);
-        let cy = (r.top + r.bottom) / 2;
-        self.chip(c, r.left + s(16), cy, s(38), glyph);
-        let l = r.left + s(68);
-        c.text(tr(title), &RECT { left: l, top: cy - s(21), right: end - s(12), bottom: cy + s(1) }, &self.fonts.bold, k.text, LEFT);
-        c.text(tr(sub), &RECT { left: l, top: cy, right: end - s(12), bottom: cy + s(20) }, &self.fonts.small, k.dim, LEFT);
+        widgets::row_card(&self.ui_style(), c, r, glyph, title, sub, end, g);
     }
 
     pub(super) fn badge(&self, c: &Canvas, url: &str, title: &str, x: i32, y: i32, d: i32, icon: Option<&Rc<Image>>) {
-        let r = rect(x, y, d, d);
-        if let Some(i) = icon {
-            c.image(i, &r);
-            return;
-        }
-        let sum: usize = host_of(url).bytes().map(usize::from).sum();
-        let (_, a, b, _) = THEMES[sum % THEMES.len()];
-        c.round2(&r, d / 3, op(a), op(lerp(a, b, 0.6)));
-        let ch: String = title.chars().find(|c| c.is_alphanumeric()).unwrap_or('?').to_uppercase().collect();
-        c.text(&ch, &r, if d > self.s(24) { &self.fonts.bold } else { &self.fonts.small }, 0xffffff, CENTER);
+        widgets::badge(&self.ui_style(), c, url, title, x, y, d, icon);
     }
 
     // ---- gambar utama ----
@@ -511,44 +427,18 @@ impl App {
 
     /// Pita judul bergradasi.
     pub(super) fn hero(&self, c: &Canvas, r: RECT, title: &str, sub: &str, glyph: &str) {
-        let s = |v: i32| self.s(v);
-        let (ga, gb) = self.grad();
-        c.round2(&r, s(22), ga, gb);
-        c.round(&rect(r.right - s(150), r.top, s(104), s(104)), s(52), 0x1cffffff);
-        c.round(&rect(r.right - s(96), r.top + s(22), s(70), s(70)), s(35), 0x26ffffff);
-        c.text(glyph, &rect(r.right - s(96), r.top + s(22), s(70), s(70)), &self.fonts.big, 0xffffff, CENTER);
-        let w = r.right - r.left - s(190);
-        c.text(title, &rect(r.left + s(26), r.top + s(18), w, s(40)), &self.fonts.head, 0xffffff, LEFT);
-        c.text(sub, &rect(r.left + s(26), r.top + s(58), w, s(24)), &self.fonts.bold, 0xffffff, LEFT);
+        widgets::hero(&self.ui_style(), c, r, title, sub, glyph);
     }
 
     /// Kartu untuk daftar yang masih kosong.
     pub(super) fn empty(&self, c: &Canvas, r: RECT, glyph: &str, text: &str) {
-        let s = |v: i32| self.s(v);
-        self.card(c, &r, 0.0);
-        self.chip(c, (r.left + r.right) / 2 - s(26), r.top + s(56), s(52), glyph);
-        c.text(text, &rect(r.left + s(16), r.top + s(94), r.right - r.left - s(32), s(32)), &self.fonts.bold, self.col().dim, CENTER);
+        widgets::empty(&self.ui_style(), c, r, glyph, text);
     }
 
     pub(super) fn accent_row(&mut self, c: &Canvas, r: RECT) {
-        let dpi = self.dpi;
-        let s = move |v: i32| v * dpi / 96;
-        let left = r.right - s(14) - THEMES.len() as i32 * s(37);
-        self.row_card(c, r, "\u{E771}", "Tema", THEMES[self.set.accent.min(THEMES.len() - 1)].0, left, 0.0);
-        for (i, a) in THEMES.iter().enumerate() {
-            let hit = Hit::Set(ACCENT, i as u8);
-            let d = rect(left + i as i32 * s(37) + s(5), r.top + s(20), s(28), s(28));
-            let g = self.glow(hit);
-            if self.set.accent == i {
-                c.ring(&inset(&d, -s(4)), s(18), s(2), op(a.1), op(a.2));
-            }
-            let p = inset(&d, s(2) - (g * s(2) as f32) as i32);
-            c.round2(&p, (p.right - p.left) / 2, op(a.1), op(a.2));
-            if self.set.accent == i {
-                c.text("\u{E73E}", &d, &self.fonts.icon, 0xffffff, CENTER);
-            }
-            self.hits.push((d, hit));
-        }
+        let sel = self.set.accent.min(THEMES.len() - 1);
+        let evs = { widgets::accent_row(&self.ui_style(), c, r, sel) };
+        self.hits.extend(evs);
     }
 
     pub(super) fn mode_row(&mut self, c: &Canvas, r: RECT) {
