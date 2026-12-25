@@ -3,16 +3,12 @@
 #![windows_subsystem = "windows"]
 #![allow(dead_code)]
 
-#[path = "../../src/gfx.rs"]
-mod gfx;
-#[path = "../../src/lang.rs"]
-mod lang;
-#[path = "../../src/scene.rs"]
-mod scene;
 mod work;
 
-use gfx::*;
-use lang::tr;
+use madify::gfx::*;
+use madify::lang;
+use madify::lang::tr;
+use madify::services::scene;
 use std::cell::RefCell;
 use std::cmp::Ordering::{Equal, Greater, Less};
 use std::path::PathBuf;
