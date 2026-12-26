@@ -235,7 +235,66 @@ impl Canvas {
             GdipClosePathFigure(p);
         });
     }
+    /// Siluet tab aktif + panel konten sebagai SATU path (bubble). `r` = persegi tab aktif
+    /// (atas di `r.top`, bawah menyentuh `f.top`); `f` = kotak panel konten; `rad` = radius
+    /// sudut atas tab; `sec` = radius lengkung terbalik di kedua sisi tab; `pr` = radius sudut
+    /// panel. `fill` = isi bubble; `border` = garis 1px mengelilingi seluruh path (0 = tanpa
+    /// garis). Titik masuk path: tepi atas panel kiri, naik ke sisi kiri tab, memutar tab,
+    /// turun lagi, lalu mengelilingi panel sampai bawah dan kembali.
+    pub fn bubble(&self, r: &RECT, f: &RECT, rad: i32, sec: i32, pr: i32, fill: u32, border: u32) {
+        if f.right <= f.left || f.bottom <= f.top {
+            return;
+        }
+        let build = |p: *mut GpPath| unsafe {
+            let (xl, xr) = (r.left as f32, r.right as f32);
+            let (yt, _yb) = (r.top as f32, r.bottom as f32);
+            let (fl, fr, ft, fb) = (f.left as f32, f.right as f32, f.top as f32, f.bottom as f32);
+            let a = rad.max(0) as f32;
+            let c = sec.max(0) as f32;
+            let q = pr.max(0) as f32;
+            GdipStartPathFigure(p);
+            // tepi atas panel, dari kiri ke bawah sisi kiri tab (lengkung terbalik)
+            GdipAddPathLine(p, fl + q, ft, xl - c, ft);
+            GdipAddPathArc(p, xl - c, ft - c * 2.0, c * 2.0, c * 2.0, 90.0, 90.0);
+            // sisi kiri tab naik ke sudut atas
+            GdipAddPathLine(p, xl, ft - c, xl, yt + a);
+            GdipAddPathArc(p, xl, yt, a * 2.0, a * 2.0, 180.0, 90.0);
+            GdipAddPathLine(p, xl + a, yt, xr - a, yt);
+            GdipAddPathArc(p, xr - a * 2.0, yt, a * 2.0, a * 2.0, 270.0, 90.0);
+            // sisi kanan tab turun lalu lengkung terbalik ke tepi atas panel
+            GdipAddPathLine(p, xr, yt + a, xr, ft - c);
+            GdipAddPathArc(p, xr, ft - c * 2.0, c * 2.0, c * 2.0, 180.0, 90.0);
+            GdipAddPathLine(p, xr + c, ft, fr - q, ft);
+            // sudut kanan atas panel, sisi kanan, bawah, sisi kiri, lalu tutup ke awal
+            GdipAddPathArc(p, fr - q * 2.0, ft, q * 2.0, q * 2.0, 270.0, 90.0);
+            GdipAddPathLine(p, fr, ft + q, fr, fb - q);
+            GdipAddPathArc(p, fr - q * 2.0, fb - q * 2.0, q * 2.0, q * 2.0, 0.0, 90.0);
+            GdipAddPathLine(p, fr - q, fb, fl + q, fb);
+            GdipAddPathArc(p, fl, fb - q * 2.0, q * 2.0, q * 2.0, 90.0, 90.0);
+            GdipAddPathLine(p, fl, fb - q, fl, ft + q);
+            GdipAddPathArc(p, fl, ft, q * 2.0, q * 2.0, 180.0, 90.0);
+            GdipClosePathFigure(p);
+        };
+        if fill != 0 {
+            self.shape(&RECT { left: r.left, top: r.top, right: r.right, bottom: f.bottom }, fill, fill, |p| build(p));
+        }
+        if border != 0 {
+            let mut path: *mut GpPath = null_mut();
+            unsafe {
+                GdipCreatePath(FillModeAlternate, &mut path);
+                build(path);
+                let mut pen = null_mut();
+                GdipCreatePen1(border, 1.0, UnitPixel, &mut pen);
+                GdipSetPenLineJoin(pen, LineJoinRound);
+                GdipDrawPath(self.g, pen, path);
+                GdipDeletePen(pen);
+                GdipDeletePath(path);
+            }
+        }
+    }
+
     /// Garis tepi 1px di bagian bawah `r` yang kedua ujungnya melengkung ke atas (`radius`).
+    #[allow(dead_code)]
     pub fn border_bottom(&self, r: &RECT, radius: i32, argb: u32) {
         let r0 = radius.max(0) as f32;
         let (l, rt) = (r.left as f32 + r0, r.right as f32 - r0);

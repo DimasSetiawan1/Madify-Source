@@ -17,14 +17,11 @@ impl App {
         let (ga, gb) = self.grad();
         let ac = self.ac();
         let base = self.frame_col(k);
-        let rad = self.rs(R_FRAME);
         let f = self.frame_box(w, buf.h);
         if buf.h <= h {
             c.fill(&rect(0, 0, w, h), base);
-            // Bingkai konten: isi `content` dengan sudut membulat; sudut di luar busurnya ditutup
-            // warna bingkai supaya tepinya anti-ali di atas latar bingkai.
-            c.round(&f, rad, op(k.content));
-            c.corners(&f, rad, base);
+            // Sudut bingkai jendela: buang piksel di luar busur agar jendela bergaya kaca.
+            c.corners(&rect(0, 0, w, buf.h), self.rs(R_WINDOW), 0x00000000);
         }
 
         // kartu pemberitahuan versi baru
@@ -45,39 +42,48 @@ impl App {
             c.text(sub, &RECT { left: l, top: r.top + s(28), right: b.left - s(10), bottom: r.top + s(47) }, &self.fonts.small, k.dim, LEFT);
         }
 
-        // pojok kanan atas: tombol jendela. Kelompok aksi toolbar duduk di baris berikutnya
-        // (di dalam bingkai konten), jadi tab dan tombol jendela berbagi satu baris.
-        let zoomed = unsafe { IsZoomed(self.hwnd) }.as_bool();
+        // pojok kanan atas: tombol jendela gaya Windows (ikon garis di kanan atas).
+        let zoomed = unsafe { IsZoomed(self.hwnd).as_bool() };
         let (bw, bh) = (s(WIN_W), s(WIN_H));
         let by = (s(TAB_H) - bh) / 2;
-        let mut right = w - s(EDGE);
-        for (glyph, hit) in [(0u32, Hit::Close), (if zoomed || self.full() { 3 } else { 2 }, Hit::Max), (1, Hit::Min)] {
-            let r = rect(right - bw, by, bw, bh);
-            c.winglyph(&r, glyph, self.glow(hit), k.text, k.hover, self.rs(R_WIN));
+        let mut win_x = w - s(EDGE + GAP) - bw * 3;
+        for (hit, glyph) in [
+            (Hit::Min, 1u32),
+            (Hit::Max, if zoomed || self.full() { 3 } else { 2 }),
+            (Hit::Close, 0),
+        ] {
+            let r = rect(win_x, by, bw, bh);
+            let g = self.glow(hit);
+            let bg = if hit == Hit::Close { 0xe0263c } else { k.hover };
+            let fg = if hit == Hit::Close { lerp(k.dim, 0xffffff, g) } else { lerp(k.dim, k.text, g) };
+            c.winglyph(&r, glyph, g, fg, bg, self.rs(R_WIN));
             self.hits.push((r, hit));
-            right -= bw;
+            win_x += bw;
         }
-        right -= s(WIN_GAP);
-        if self.account.is_some() || self.photo.is_some() {
-            let d = s(26);
-            let sep = rect(right - 1, (s(TAB_H) - s(16)) / 2, 1, s(16));
-            c.fill(&sep, k.line);
-            right -= 1 + s(WIN_GAP) + s(7);
-            let ar = rect(right - d, (s(TAB_H) - d) / 2, d, d);
-            self.avatar(&c, &ar);
-            self.hits.push((inset(&ar, -s(4)), Hit::Menu));
-            right -= d + s(7);
-        }
-        let win_x = right;
+        let win_left = w - s(EDGE + GAP) - bw * 3 - s(GAP);
 
-        // Garis tepi bingkai konten (atas dan sudut atasnya). Digambar sebelum tab supaya tab
-        // aktif bisa menutupi garis itu dengan kaki-kakinya; tab yang tidak aktif berada di atas
-        // bilah tab dan tidak menyentuh garis.
-        self.paint_frame_top(&c, &f);
+        // Aksi cepat (bookmark, unduhan, tab baru, menu) di kanan bilah tab, sebelum tombol jendela.
+        let (abw, abh) = (s(ACTION_W), s(ACTION_W));
+        let acy = (s(TAB_H) - abh) / 2;
+        let icon_left = win_left - abw * ACTIONS;
+        let url_now = self.tabs[self.active].url.clone();
+        let cluster: [(Hit, &str); 4] = [
+            (Hit::Star, if self.marks.iter().any(|m| m.url == url_now) { "\u{E735}" } else { "\u{E734}" }),
+            (Hit::Downloads, "\u{E896}"),
+            (Hit::NewTab, "\u{E710}"),
+            (Hit::Menu, "\u{E712}"),
+        ];
+        for (i, (hit, glyph)) in cluster.into_iter().enumerate() {
+            let r = rect(icon_left + i as i32 * abw, acy, abw, abh);
+            widgets::action(&self.ui_style(), &c, r, glyph, hit);
+            self.hits.push((r, hit));
+        }
 
         // Bilah tab: tab tersemat dikumpulkan jadi satu kelompok ikon di kiri, lalu tab biasa.
+        // Garis keliling tab aktif + panel (bubble) baru digambar setelah chrome, di `paint`.
         if !self.set.side_tabs {
-            let avail = win_x - s(EDGE + GAP);
+            let strip_left = self.nav_x() + s(TOOL_BTN * NAVS) - s(GAP_BTN) + s(GAP);
+            let avail = icon_left - strip_left;
             let pin_w = s(PIN_W);
             enum Slot { Head(u8), Tab(usize) }
             let mut slots: Vec<Slot> = Vec::new();
@@ -99,29 +105,53 @@ impl App {
             let gap = s(GAP_BTN);
             let room = avail - pins * pin_w - headw - gap * (n - 1).max(0);
             let normal = n - pins;
-            self.tab_w = if normal > 0 { (room / normal).clamp(1, s(TAB_MAX)) } else { 0 };
+            // Tab aktif selalu selebar TAB_ACT (supaya judulnya terbaca); tab lain berbagi sisanya.
+            let act_normal = slots.iter().any(|sl| matches!(sl, Slot::Tab(i) if *i == self.active && !self.tabs[*i].pinned));
+            let act_w = if act_normal { s(TAB_ACT).min(room.max(1)) } else { 0 };
+            let others = (normal - i32::from(act_normal)).max(0);
+            let other_w = if others > 0 { ((room - act_w).max(0) / others).clamp(1, s(TAB_MAX)) } else { 0 };
+            self.tab_w = if act_normal { act_w } else if normal > 0 { (room / normal).clamp(1, s(TAB_MAX)) } else { 0 };
             // Tab mengisi tinggi bilah tab penuh; tepi bawahnya jatuh tepat di garis atas bingkai
             // konten sehingga kaki tab aktif mendarat di garis itu.
-            let mut x = s(EDGE + GAP);
+            let mut x = strip_left;
             let (ty, th) = (s(2), s(TAB_H - 2));
-            for sl in &slots {
-                match *sl {
+            // Tab tersemat berurutan dikumpulkan dalam satu pil (hanya ikon, tanpa judul).
+            let mut i = 0;
+            while i < slots.len() {
+                match slots[i] {
                     Slot::Head(g) => {
-                        let hw = self.head_w(&c, g).min(avail - (x - s(EDGE + GAP)));
+                        let hw = self.head_w(&c, g).min(avail - (x - strip_left));
                         if hw > s(28) {
                             self.paint_group_head(&c, g, rect(x, ty, hw - gap, th), 0, &base);
                         }
                         x += hw;
+                        i += 1;
                     }
-                    Slot::Tab(i) => {
-                        let tw = if self.tabs[i].pinned { pin_w } else { self.tab_w };
-                        let r = rect(x, ty, tw - gap, th);
-                        if self.tabs[i].pinned {
-                            self.paint_pin(&c, i, r, &base, &f);
-                        } else {
-                            self.paint_tab(&c, i, r, tw - gap, 0, &base, &f);
+                    Slot::Tab(t) if self.tabs[t].pinned => {
+                        let mut j = i;
+                        while j < slots.len() && matches!(slots[j], Slot::Tab(t) if self.tabs[t].pinned) {
+                            j += 1;
                         }
-                        x += tw;
+                        let cnt = (j - i) as i32;
+                        let group = rect(x, ty, cnt * pin_w - gap, th);
+                        c.round(&inset(&group, s(3)), self.rs(R_FRAME), 0x59000000);
+                        let mut gx = x;
+                        for k in i..j {
+                            if let Slot::Tab(t) = slots[k] {
+                                let r = rect(gx, ty, pin_w - gap, th);
+                                self.paint_pin(&c, t, r, &base, &f);
+                                gx += pin_w;
+                            }
+                        }
+                        x += cnt * pin_w;
+                        i = j;
+                    }
+                    Slot::Tab(t) => {
+                        let tw = if t == self.active { act_w } else { other_w };
+                        let r = rect(x, ty, tw, th);
+                        self.paint_tab(&c, t, r, tw, 0, &base, &f);
+                        x += tw + gap;
+                        i += 1;
                     }
                 }
             }
@@ -135,73 +165,83 @@ impl App {
         // Toolbar di dalam bingkai: navigasi di kiri, kotak alamat, lalu kelompok aksi kanan.
         let (full_w, y) = (w, self.tool_y());
         let b = s(TOOL_BTN);
-        let nx = self.nav_x();
-        self.button(&c, rect(nx, y, b, b), "\u{E72B}", Hit::Back, back, None);
-        self.button(&c, rect(nx + b, y, b, b), "\u{E72A}", Hit::Forward, fwd, None);
-        let g = if loading && page == Page::Web { "\u{E711}" } else { "\u{E72C}" };
-        self.button(&c, rect(nx + b * 2, y, b, b), g, Hit::Reload, true, None);
+        // Navigasi: ikon outline kecil di kiri atas, tanpa latar (hover hanya warna ikon).
+        let (nx, ny) = (self.nav_x(), y);
+        for (i, glyph, hit, on) in [
+            (0, "\u{E72B}", Hit::Back, back),
+            (1, "\u{E72A}", Hit::Forward, fwd),
+            (2, "\u{E72D}", Hit::Share, true),
+            (3, if loading && page == Page::Web { "\u{E711}" } else { "\u{E72C}" }, Hit::Reload, true),
+        ] {
+            let r = rect(nx + b * i, ny, b, b);
+            widgets::nav(&self.ui_style(), &c, r, glyph, hit, on);
+            self.hits.push((r, hit));
+        }
+
+        // Toolbar Home hanya navigasi; kotak alamat dan pil aksi kanan tidak ditampilkan.
+
 
         let ax = self.action_x(full_w);
-        let ab = s(ACTION_W);
-        let ay = y;
-        // Kelompok aksi kanan: pil tipis berisi bookmark, unduhan, tab baru, menu.
-        let slots: [(Hit, &str, bool); 4] = [
-            (Hit::Star, if self.marks.iter().any(|m| m.url == url) { "\u{E735}" } else { "\u{E734}" }, true),
-            (Hit::Downloads, "\u{E896}", true),
-            (Hit::NewTab, "\u{E710}", true),
-            (Hit::Menu, "\u{E712}", true),
-        ];
-        let pill = rect(ax - s(GAP_BTN), ay, ab * ACTIONS + s(GAP_BTN * (ACTIONS + 1)), ab);
-        c.round(&pill, ab / 2, op(k.field));
-        c.ring(&pill, ab / 2, 1, op(k.line), op(k.line));
-        for (i, (hit, glyph, on)) in slots.into_iter().enumerate() {
-            let r = rect(ax + i as i32 * ab, ay, ab, ab);
-            self.button(&c, r, glyph, hit, on, None);
-        }
-
         let o = self.omni_rect(full_w);
         let focused = unsafe { GetFocus() } == self.edit;
+        // Pil alamat tampil ringkas (gembok + domain) selama tidak diedit; kotak EDIT asli
+        // (digambar Windows) menutup pil saat fokus atau pengguna mengetik.
+        let editing = focused || self.typed;
         let orad = (o.bottom - o.top) / 2;
-        if focused {
+        self.hits.push((o, Hit::Omni));
+        let g = self.glow(Hit::Omni);
+        let fill = lerp(k.field, k.hover, g * 0.7);
+        if editing {
+            c.round(&o, orad, op(fill));
             c.ring(&inset(&o, -1), orad + 1, 1, ac, ac);
         } else {
-            let g = self.glow(Hit::Omni);
             c.round(&inset(&o, -1), orad + 1, op(lerp(k.line, ac, g * 0.6)));
+            c.round(&o, orad, op(fill));
         }
-        c.round(&o, orad, op(k.field));
-        self.hits.push((o, Hit::Omni));
-        let (g, fg) = match page {
+        let (g2, fg) = match page {
             Page::Web if burn => ("\u{ECAD}", 0xffa63a),
             Page::Web if url.starts_with("https://") => ("\u{E72E}", ac),
             Page::Web => ("\u{E7BA}", 0xffb03a),
             _ => ("\u{E721}", k.dim),
         };
         let iy = o.top + (o.bottom - o.top - s(ICON)) / 2;
-        c.text(g, &rect(o.left + s(12), iy, s(ICON), s(ICON)), &self.fonts.icon, fg, CENTER);
-        let home = rect(o.right - s(4) - s(28), o.top + (o.bottom - o.top - s(28)) / 2, s(28), s(28));
-        self.button(&c, home, "\u{E80F}", Hit::Home, true, Some(k.dim));
-        let tail = s(36);
-
-        self.offer_w = 0;
-        if let Some(label) = self.ext_offer() {
-            let bw = c.text_width(tr(label), &self.fonts.semi) + s(28);
-            // Di jendela sempit alamatnya lebih penting daripada tombolnya.
-            if o.right - o.left > bw + s(140) {
-                let r = rect(o.right - tail - bw, o.top + s(4), bw, o.bottom - o.top - s(8));
-                let hit = Hit::Ext(0, crate::services::ext::INSTALL);
-                let main = label != "Terpasang";
-                if main {
-                    c.round(&r, (r.bottom - r.top) / 2, op(ac));
-                } else {
-                    c.round(&r, (r.bottom - r.top) / 2, op(k.hover));
+        c.text(g2, &rect(o.left + s(10), iy, s(ICON), s(16)), &self.fonts.icon, fg, CENTER);
+        if !editing {
+            // Teks pil: domain untuk halaman web, alamat internal untuk halaman madify://.
+            let shown = match page {
+                Page::Web => host_of(&url).to_string(),
+                _ => {
+                    let a = self.tabs[self.active].address();
+                    if a.is_empty() { tr("Cari di web atau ketik alamat").to_string() } else { a.to_string() }
                 }
-                c.text(tr(label), &r, &self.fonts.semi, if main { 0xffffff } else { k.text }, CENTER);
-                self.hits.push((r, hit));
-                self.offer_w = bw + s(8) + tail;
+            };
+            let dim = if page == Page::Web { k.text } else { k.dim };
+            c.text(&shown, &rect(o.left + s(32), o.top, (o.right - o.left - s(44)).max(0), o.bottom - o.top), &self.fonts.ui, dim, LEFT);
+        }
+        let tail = if page == Page::Web { s(36) } else { s(4) };
+        self.offer_w = 0;
+        if page == Page::Web {
+            if let Some(label) = self.ext_offer() {
+                let bw = c.text_width(tr(label), &self.fonts.semi) + s(28);
+                // Di jendela sempit alamatnya lebih penting daripada tombolnya.
+                if o.right - o.left > bw + s(140) {
+                    let r = rect(o.right - tail - bw, o.top + s(4), bw, o.bottom - o.top - s(8));
+                    let hit = Hit::Ext(0, crate::services::ext::INSTALL);
+                    let main = label != "Terpasang";
+                    if main {
+                        c.round(&r, (r.bottom - r.top) / 2, op(ac));
+                    } else {
+                        c.round(&r, (r.bottom - r.top) / 2, op(k.hover));
+                    }
+                    c.text(tr(label), &r, &self.fonts.semi, if main { 0xffffff } else { k.text }, CENTER);
+                    self.hits.push((r, hit));
+                    self.offer_w = bw + s(8) + tail;
+                }
             }
         }
 
         // Meter Api: isi pil mengikuti pemakaian memori
+        if page != Page::Home {
         let pw = self.dl_pill_w(full_w);
         if self.ext_w() > 0 {
             let px = ax - s(GAP * 2 + 2) - pw - s(34) * 2 - s(GAP_BTN * 2);
@@ -235,9 +275,10 @@ impl App {
         };
         c.text(&label, &rect(m.left + s(30), m.top, s(58), b), &self.fonts.small, k.text, LEFT);
         self.hits.push((m, Hit::Meter));
+        }
 
         // Bar bookmark di dalam bingkai, di bawah toolbar.
-        let book = if self.set.bookmark_bar && !self.marks.is_empty() { s(BOOK_H) } else { 0 };
+        let book = self.book_h();
         if book > 0 {
             // Bar bookmark: tepat di bawah toolbar, di dalam bingkai konten.
             let by = s(TAB_H + EDGE + TOOL_H);
@@ -274,9 +315,9 @@ impl App {
             c.fill(&rect(f.left, h - 1, f.right - f.left, 1), k.line);
         }
     }
-    /// Garis tepi atas bingkai konten dan sudut atasnya. Dipanggil sebelum tab digambar supaya
-    /// tab aktif (yang menyentuh garis ini lewat kaki-kakinya) menutupinya; di sisi lain garis
-    /// ini hanya berada di bawah bilah tab, tidak pernah memotong tab.
+    /// Garis tepi atas bingkai konten dan sudut atasnya. (Bukan lagi dipakai: tab aktif kini
+    /// menyatu dengan bingkai lewat `bubble`.)
+    #[allow(dead_code)]
     pub(crate) fn paint_frame_top(&self, c: &Canvas, f: &RECT) {
         let k = self.col();
         let y = f.top;
@@ -365,23 +406,18 @@ impl App {
         let t = &self.tabs[i];
         let (id, on) = (t.id, i == self.active);
         let v = self.glow(Hit::Tab(id)).max(self.glow(Hit::TabClose(id))).max(self.glow(Hit::TabAudio(id)));
-        // `top` = y garis atas bingkai konten (tempat kaki tab aktif mendarat).
-        let top = r.bottom + 1;
         let side = dy > 0;
-        let rad = self.rs(R_FRAME);
+        let _ = f;
         if on {
             if side {
                 // Tab vertikal: latar `content` dengan sudut kanan menyatu ke bingkai.
                 c.round(&r, self.rs(R_CHIP), op(k.content));
             } else {
-                self.fill_frame(c, &r, f, rad, k.content);
+                // Tab aktif bagian dari satu bubble: tidak ada latar sendiri, hanya dicatat
+                // kotaknya supaya garis kelilingnya digambar setelah chrome.
+                self.active_tab = Some(r);
             }
-        } else if v > 0.0 {
-            c.round(&r, self.rs(R_CHIP), ((v * 255.0) as u32) << 24 | k.hover);
-        } else if !side && i + 1 < self.tabs.len() && i + 1 != self.active && !self.tabs[i + 1].pinned {
-            c.fill(&rect(r.right + s(1), r.top + s(11), 1, s(18)), k.line);
         }
-        let _ = top;
         if let Some(end) = t.burn {
             // sumbu Tab Bara: memendek sampai tab hangus
             let total = (self.set.burn_min * 60).max(1) as f32;

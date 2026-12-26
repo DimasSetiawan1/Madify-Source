@@ -286,7 +286,7 @@ impl App {
         let s = move |v: i32| v * dpi / 96;
         let area = self.panel;
         let (ga, gb) = self.grad();
-        c.fill(&area, k.page);
+        c.fill(&area, op(k.content));
         let w = s(860).min(area.right - s(40));
         let x = (area.right - w) / 2;
         let rh = s(98);

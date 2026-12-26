@@ -1,4 +1,4 @@
-//! Beranda: wallpaper, jam, kotak pencarian, pintasan, dan pilihan tema sampul.
+//! Beranda: latar gelap berglow, logo, kotak pencarian, dan pilihan tema sampul.
 use crate::ui::*;
 
 impl App {
@@ -47,115 +47,48 @@ impl App {
     pub(in super::super) fn paint_home(&mut self, buf: &Surface) {
         let (w, h) = (self.panel.right.max(1), (self.panel.bottom - self.panel.top).max(1));
         let top = self.panel.top;
-        self.prepare_wall(buf.dc, w, h);
         let c = Canvas::new(buf.dc);
-        match &self.wall {
-            Some((_, sf)) if sf.w == w && sf.h == h => sf.copy_to(buf.dc, 0, top),
-            Some((_, sf)) => sf.stretch_to(buf.dc, 0, top, w, h),
-            None => c.fill(&self.panel, 0x120a1c),
-        }
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
         let (ga, gb) = self.grad();
-        // Teks dengan bayangan supaya terbaca di atas wallpaper apa pun.
-        let shadow = |t: &str, r: RECT, f: &Font| {
-            let d = s(1);
-            c.text(t, &RECT { top: r.top + d, bottom: r.bottom + d, ..r }, f, 0x140a18, CENTER);
-            c.text(t, &r, f, 0xffffff, CENTER);
-        };
-        let t = unsafe { GetLocalTime() };
-        let y = top + (h / 2 - s(232)).max(s(4));
-        let burn = self.tabs[self.active].burn;
-        let line = match burn {
-            Some(end) => {
-                let left = end.saturating_duration_since(Instant::now()).as_secs();
-                trf("Tab Bara  ·  hangus dalam {} menit  ·  tanpa riwayat", &[&left.div_ceil(60)])
-            }
-            None => {
-                let hello = match t.wHour {
-                    4..=10 => tr("Selamat pagi"),
-                    11..=14 => tr("Selamat siang"),
-                    15..=17 => tr("Selamat sore"),
-                    _ => tr("Selamat malam"),
-                };
-                match self.first_name() {
-                    Some(n) => format!("{hello}, {n}  ·  {}", date(&t, false)),
-                    None => format!("{hello}  ·  {}", date(&t, false)),
-                }
-            }
-        };
-        shadow(&format!("{:02}:{:02}", t.wHour, t.wMinute), rect(0, y, w, s(112)), &self.fonts.clock);
-        shadow(&line, rect(0, y + s(112), w, s(26)), &self.fonts.bold);
+        let k = self.col();
 
-        let bw = s(600).min(w - s(40));
-        let b = rect((w - bw) / 2, y + s(164), bw, s(56));
+        // Latar: dasar warna panel dengan glow lembut ungu-biru dari atas tengah.
+        c.fill(&self.panel, op(k.content));
+        c.glowing(&rect(w / 2 - s(640), top - s(330), s(1280), s(760)), 0x5b54c9, 0.34);
+        c.glowing(&rect(w / 2 - s(420), top - s(200), s(840), s(460)), 0x3b4a8c, 0.26);
+        c.glowing(&rect(w / 2 - s(220), top - s(70), s(440), s(240)), 0x6c5ce7, 0.20);
+
+        // Baris teks di tengah, disusun dari tengah panel.
+        let cx = w / 2;
+        let cy = top + h / 2;
+        let logo = s(56);
+        let ly = cy - s(126);
+        c.glowing(&rect(cx - logo, ly - s(10), logo * 2, logo * 2 + s(20)), 0x8b7cff, 0.34);
+        c.logo(cx - logo / 2, ly, logo);
+        c.text(&tr("Senang melihatmu lagi"), &rect(0, ly + logo + s(16), w, s(20)), &self.fonts.small, 0x9a9aae, CENTER);
+        let title = tr("Mau cari apa hari ini?");
+        c.text(&title, &rect(0, ly + logo + s(36), w, s(52)), &self.fonts.hello, 0xf4f5fb, CENTER);
+
+        // Kotak pencarian: pil semi-transparan, border tipis, tombol kirim bulat putih di kanan.
+        let bw = s(420).min(w - s(48));
+        let bh = s(48);
+        let b = rect(cx - bw / 2, ly + logo + s(104), bw, bh);
         let v = self.glow(Hit::Omni);
-        let al = |lo: f32, hi: f32| ((lo + (hi - lo) * v) as u32) << 24;
-        c.round2(&inset(&b, -s(6)), s(34), al(0.0, 70.0) | ga & 0xffffff, al(0.0, 70.0) | gb & 0xffffff);
-        c.round(&rect(b.left - s(3), b.top + s(3), bw + s(6), s(59)), s(30), 0x40000000);
-        c.round2(&inset(&b, -s(2)), s(30), op(ga), op(gb));
-        c.round(&b, s(28), 0xf21a1522);
-        c.logo(b.left + s(17), b.top + s(14), s(27));
-        c.text(tr("Cari di web atau ketik alamat"), &rect(b.left + s(58), b.top, bw - s(120), s(56)), &self.fonts.bold, lerp(0xb9b1c8, 0xffffff, v), LEFT);
-        let go = rect(b.right - s(48), b.top + s(8), s(40), s(40));
-        c.round2(&go, s(20), ga, gb);
-        c.text("\u{E721}", &go, &self.fonts.icon, 0xffffff, CENTER);
+        c.round(&inset(&b, -s(2)), s(26), ((v * 40.0) as u32) << 24 | 0x00ffffff);
+        c.round(&b, s(24), 0xa6141420);
+        c.ring(&b, s(24), s(1), ((72.0 + v * 90.0) as u32) << 24 | 0x00ffffff, ((72.0 + v * 90.0) as u32) << 24 | 0x00ffffff);
+        let placeholder = tr("Cari di web atau ketik alamat");
+        c.text(&placeholder, &rect(b.left + s(22), b.top, bw - s(84), bh), &self.fonts.semi, lerp(0x9a9aae, 0xe7e8f5, v), LEFT);
+        let go = rect(b.right - s(42), b.top + s(6), s(36), s(36));
+        c.round(&go, s(18), lerp(0xf4f5fb, 0xffffff, v));
+        // panah kanan digambar langsung supaya tidak bergantung pada pemetaan glyph font ikon
+        // (busur 2 segmen membentuk chevron ">").
+        let (gx, gy) = ((go.left + go.right) as f32 / 2.0, (go.top + go.bottom) as f32 / 2.0);
+        let q = s(5) as f32;
+        c.chevron(gx - q * 0.35, gy - q, q * 2.0, s(2), 0xff14141f);
         self.hits.push((b, Hit::Omni));
-
-        let n = self.marks.len().min(12);
-        let per = ((w - s(20)) / s(108)).clamp(1, 6) as usize;
-        for i in 0..n {
-            let row = i / per;
-            let cols = per.min(n - row * per) as i32;
-            let x = (w - cols * s(108)) / 2 + (i % per) as i32 * s(108);
-            let r = rect(x + s(4), b.bottom + s(28) + row as i32 * s(108), s(100), s(100));
-            if r.bottom > top + h {
-                break;
-            }
-            let v = self.glow(Hit::Mark(i));
-            let lift = (s(4) as f32 * v) as i32;
-            let tile = rect(x + s(22), r.top + s(6) - lift, s(64), s(64));
-            c.round(&rect(tile.left, tile.top + s(4) + lift, s(64), s(64)), s(20), 0x40000000);
-            c.round(&inset(&tile, -1), s(21), 0x40ffffff);
-            if v > 0.0 {
-                let a = ((v * 255.0) as u32) << 24;
-                c.round2(&inset(&tile, -s(2)), s(22), a | ga & 0xffffff, a | gb & 0xffffff);
-            }
-            c.round(&tile, s(20), 0xe61a1522);
-            let m = &self.marks[i];
-            self.badge(&c, &m.url, &m.title, tile.left + s(17), tile.top + s(17), s(30), self.icons.get(host_of(&m.url)));
-            shadow(&m.title, rect(x + s(4), r.top + s(74), s(100), s(22)), &self.fonts.small);
-            self.hits.push((r, Hit::Mark(i)));
-        }
-
-        // baris tombol bawah
-        let by = top + h - s(52);
-        let mut x = s(16);
-        let count = engine::BLOCK_COUNT.get();
-        let mut chips: Vec<(&str, String, Hit)> = vec![("\u{ECAD}", tr("Tab Bara").into(), Hit::Burn)];
-        if count > 0 {
-            chips.push(("\u{EA18}", trf("{} iklan dan pelacak diblokir", &[&count]), Hit::Shield));
-        }
-        chips.push(("\u{E790}", tr("Wallpaper").into(), Hit::Wall));
-        for (g, text, hit) in chips {
-            let tw = c.text_width(&text, &self.fonts.semi);
-            let cw = tw + s(54);
-            if hit == Hit::Wall {
-                x = w - cw - s(16);
-            }
-            let r = rect(x, by, cw, s(38));
-            let v = self.glow(hit);
-            c.round(&inset(&r, -1), s(20), 0x38ffffff);
-            if v > 0.0 {
-                let a = ((v * 255.0) as u32) << 24;
-                c.round2(&inset(&r, -s(2)), s(21), a | ga & 0xffffff, a | gb & 0xffffff);
-            }
-            c.round(&r, self.rs(R_BTN), 0xd9140f1c);
-            c.text(g, &rect(r.left + s(14), r.top, s(20), s(38)), &self.fonts.icon, gb & 0xffffff, CENTER);
-            c.text(&text, &rect(r.left + s(40), r.top, tw + s(6), s(38)), &self.fonts.semi, 0xffffff, LEFT);
-            self.hits.push((r, hit));
-            x += cw + s(10);
-        }
+        let _ = (ga, gb, k);
     }
 
     /// Gambar kecil semua tema, dibuat ulang bila ukurannya berubah.

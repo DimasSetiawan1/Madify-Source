@@ -109,14 +109,17 @@ impl Surface {
         }
     }
     /// Lapisan warna tembus pandang di atas satu area (lewat kanvas sementara).
+    #[allow(dead_code)]
     pub fn shade(&self, r: &RECT, argb: u32) {
         Canvas::new(self.dc).shade(r, argb);
     }
     /// Tutup sudut `r` (`radius` bulat) dengan warna latar (lewat kanvas sementara).
+    #[allow(dead_code)]
     pub fn mask(&self, r: &RECT, radius: i32, argb: u32) {
         Canvas::new(self.dc).mask(r, radius, argb);
     }
     /// Garis tepi bawah `r` dengan ujung melengkung (lewat kanvas sementara).
+    #[allow(dead_code)]
     pub fn border_bottom(&self, r: &RECT, radius: i32, argb: u32) {
         Canvas::new(self.dc).border_bottom(r, radius, argb);
     }
@@ -288,6 +291,32 @@ impl Canvas {
         }
     }
 
+    /// Glow radial persegi: cincin memakai RoundedRectangle (bukan elips), digambar rapat dan
+    /// berangsur sehingga tidak tampak sebagai cincin terpisah.
+    pub fn glowing(&self, r: &RECT, rgb: u32, a: f32) {
+        let (cx, cy) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
+        let (rx, ry) = ((r.right - r.left) as f32 / 2.0, (r.bottom - r.top) as f32 / 2.0);
+        if rx < 2.0 || ry < 2.0 {
+            return;
+        }
+        let steps = 48;
+        for i in 0..steps {
+            let t = i as f32 / steps as f32;
+            let k = (1.0 - t) * (1.0 - t);
+            let al = ((a * k * 255.0 / steps as f32 * 1.6).clamp(0.0, 255.0)) as u32;
+            if al == 0 {
+                continue;
+            }
+            let (w, h) = ((rx * (1.0 - t)) as i32, (ry * (1.0 - t)) as i32);
+            if w < 1 || h < 1 {
+                continue;
+            }
+            let er = RECT { left: cx as i32 - w, top: cy as i32 - h, right: cx as i32 + w, bottom: cy as i32 + h };
+            let rad = (w.min(h) as f32 * 0.62) as i32;
+            self.round(&er, rad, al << 24 | rgb & 0xffffff);
+        }
+    }
+
     /// Kotak bersudut bulat; warna 0xAARRGGBB.
     pub fn round(&self, r: &RECT, radius: i32, argb: u32) {
         self.round2(r, radius, argb, argb);
@@ -317,6 +346,7 @@ impl Canvas {
 
     /// Tutup sudut `r` (`radius` bulat) dengan warna `argb`, seperti `corners` tetapi bisa
     /// dijalankan pada area yang lebih tinggi dari `h`.
+    #[allow(dead_code)]
     pub fn mask(&self, r: &RECT, radius: i32, argb: u32) {
         self.corners(r, radius, argb);
     }
@@ -344,8 +374,26 @@ impl Canvas {
         }
     }
 
+    /// Garis patah-patah 2 segmen (chevron ">") bertitik pusat `x+dx, y` ; digambar dengan GDI+
+    /// supaya ikon kecil tak bergantung pada glyph font.
+    pub fn chevron(&self, x: f32, y: f32, h: f32, t: i32, argb: u32) {
+        unsafe {
+            let mut pen = null_mut();
+            GdipCreatePen1(argb, t.max(1) as f32, UnitPixel, &mut pen);
+            GdipSetPenLineJoin(pen, LineJoinRound);
+            let pts = [
+                PointF { X: x, Y: y },
+                PointF { X: x + h * 0.5, Y: y + h * 0.5 },
+                PointF { X: x, Y: y + h },
+            ];
+            GdipDrawLines(self.g, pen, pts.as_ptr(), 3);
+            GdipDeletePen(pen);
+        }
+    }
+
     /// Garis dari `path` selebar 1px, untuk busur dan lengkung yang tidak boleh memotong latar
     /// di luar `r` seperti `round`.
+    #[allow(dead_code)]
     pub fn stroke_arc(&self, x: f32, y: f32, r: f32, a0: f32, argb: u32) {
         unsafe {
             let mut pen = null_mut();
@@ -372,6 +420,7 @@ impl Canvas {
 
     /// Titik-titik busur (derajat, 0 = kanan, kelipatan searah jarum jam di layar).
 
+    #[allow(dead_code)]
     fn line(&self, pts: &[PointF], t: f32, argb: u32) {
         if pts.len() < 2 {
             return;
@@ -383,6 +432,7 @@ impl Canvas {
             GdipDeletePen(pen);
         }
     }
+    #[allow(dead_code)]
     fn join(&self, pts: Vec<PointF>, argb: u32) {
         if pts.len() < 2 {
             return;

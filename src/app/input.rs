@@ -83,7 +83,7 @@ impl App {
             Hit::Back => self.command(Cmd::Back),
             Hit::Forward => self.command(Cmd::Forward),
             Hit::Reload => self.command(Cmd::Reload),
-            Hit::Home => self.command(Cmd::Home),
+            Hit::Share => self.command(Cmd::Share),
             Hit::Star => self.command(Cmd::Star),
             Hit::Menu => self.modals.push(Modal::MainMenu),
             Hit::Wall => self.modals.push(Modal::WallMenu),
@@ -101,8 +101,6 @@ impl App {
                 let _ = ShowWindow(self.hwnd, how);
             },
             Hit::Meter => self.modals.push(Modal::Meter),
-            Hit::Burn => self.command(Cmd::Burn),
-            Hit::Shield => self.handle(Ev::Section(3)),
             Hit::Nav(i) => {
                 self.section = i;
                 self.scroll = 0;

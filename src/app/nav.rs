@@ -401,6 +401,24 @@ impl App {
         true
     }
 
+    /// Bagikan halaman aktif: salin alamatnya ke papan klip lalu tunjukkan pemberitahuan.
+    pub(crate) fn share_page(&mut self) {
+        let t = &self.tabs[self.active];
+        let url = match t.page {
+            Page::Web => t.url.clone(),
+            _ => String::new(),
+        };
+        if url.is_empty() {
+            self.modals.push(Modal::Msg(tr("Buka halaman web dulu untuk membagikannya.").into()));
+            return;
+        }
+        if !crate::services::clip::copy(&url) {
+            self.modals.push(Modal::Msg(tr("Alamat halaman tidak bisa disalin ke papan klip.").into()));
+            return;
+        }
+        self.modals.push(Modal::Msg(format!("{}\n{url}", tr("Alamat halaman sudah disalin, tempel di mana saja."))));
+    }
+
     pub(crate) fn on_go(&mut self, t: String) -> bool {
         let u = store::resolve(&t, self.set.engine);
         self.open_new(&u);

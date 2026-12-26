@@ -9,7 +9,7 @@
             last_death: None, tabs: vec![], active: 0, next_id: 1, closed: vec![], icons: HashMap::new(),
             fav_bytes: HashMap::new(), groups: vec![], modals: vec![], dpi: 96, fonts: Fonts::new(96), dark: true,
             accent: ui::accent_of(true, 0),
-            edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, scroll: 0,
+            edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, active_tab: None, scroll: 0,
             typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), completion_target: String::new(), completion_off: false, last_typed: String::new(), last_all: String::new(), minimized: false,
             page_full: false, user_full: false, windowed: None, wall: None, frame: None, side_frame: None, bar_frame: None, painting: None, mem: vec![],
             minute: 99, content: RECT::default(), panel: RECT::default(), web: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
@@ -418,4 +418,10 @@
         assert_eq!(p.top, 172 + a.s(GAP));
         assert_eq!(p.left, f.left + a.s(EDGE + GAP));
         assert_eq!(p.right, f.right - a.s(EDGE + GAP));
+        // WebView2 mengisi panel sampai garis bubble, tanpa napas di kiri/kanan/bawah.
+        let w = a.page_fill(&f, 172);
+        assert_eq!(w.top, f.top.max(172));
+        assert_eq!(w.left, f.left);
+        assert_eq!(w.right, f.right);
+        assert_eq!(w.bottom, f.bottom);
     }

@@ -116,7 +116,11 @@ impl App {
             Ev::UrlEsc => Some(self.on_url_esc()),
             Ev::UrlArrow(d) => Some(self.on_url_arrow(d)),
             Ev::UrlBlur => {
+                // Edit ditinggalkan (klik di luar): kembali ke pil domain; edit ikut
+                // disembunyikan oleh `sync`.
                 self.hide_suggest();
+                self.typed = false;
+                self.shown_url.1 = "\0".into();
                 Some(true)
             }
             Ev::SuggestClick(y) => Some(self.on_suggest_click(y)),

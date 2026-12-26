@@ -15,6 +15,8 @@ pub(crate) struct Colors {
     pub(crate) press: u32,
     pub(crate) faint: u32,
     pub(crate) private: u32,
+    /// Garis keliling bubble (tab aktif + panel).
+    pub(crate) border: u32,
 }
 
 /// Warna antarmuka untuk satu mode. Semua nilai berasal dari token di `ui_tokens.rs`,
@@ -33,12 +35,13 @@ pub(crate) fn colors(_theme: usize, dark: bool) -> Colors {
         press: p.press,
         faint: p.faint,
         private: p.private,
+        border: p.border,
     }
 }
 /// Tinggi kartu pemberitahuan di bawah toolbar.
 pub(crate) const NOTICE: i32 = 66;
 
-pub(crate) struct Fonts { pub(crate) ui: Font, pub(crate) semi: Font, pub(crate) title: Font, pub(crate) hello: Font, pub(crate) big: Font, pub(crate) bold: Font, pub(crate) small: Font, pub(crate) icon: Font, pub(crate) clock: Font, pub(crate) head: Font, pub(crate) tiny: Font, pub(crate) tab: TextGp }
+pub(crate) struct Fonts { pub(crate) ui: Font, pub(crate) semi: Font, pub(crate) title: Font, pub(crate) hello: Font, pub(crate) big: Font, pub(crate) bold: Font, pub(crate) small: Font, pub(crate) icon: Font, pub(crate) head: Font, pub(crate) tiny: Font, pub(crate) tab: TextGp }
 
 impl Fonts {
     pub(crate) fn new(d: i32) -> Self {
@@ -55,7 +58,6 @@ impl Fonts {
             bold: Font::new(s(14), 400, false),
             small: Font::new(s(12), 400, false),
             icon: Font::new(s(14), 400, true),
-            clock: Font::new(s(96), 300, false),
             tiny: Font::new(s(10), 400, true),
             head: Font::new(s(26), 350, false),
             tab: TextGp::new(if bold { semibold } else { w!("Segoe UI") }, s(13) as f32, !bold),
@@ -111,7 +113,7 @@ impl App {
             0
         } else {
             // Bilah tab, lalu bingkai konten: garis tepi, toolbar, garis tepi, bar bookmark.
-            self.s(TAB_H + EDGE * 2 + TOOL_H + EDGE) + if self.set.bookmark_bar && !self.marks.is_empty() { self.s(BOOK_H) } else { 0 } + if self.update.news.is_some() { self.s(NOTICE) } else { 0 }
+            self.s(TAB_H + EDGE * 2 + TOOL_H + EDGE) + self.book_h() + if self.update.news.is_some() { self.s(NOTICE) } else { 0 }
         }
     }
 
@@ -159,6 +161,12 @@ impl App {
         }
     }
 
+    /// Panel halaman internal untuk digambar: sepanjang bingkai konten, tanpa napas `GAP`
+    /// (halaman sendiri yang menyisakan ruang di dalamnya), supaya isi panel sampai ke garis bubble.
+    pub(crate) fn page_fill(&self, f: &RECT, top: i32) -> RECT {
+        RECT { left: f.left, top: f.top.max(top), right: f.right, bottom: f.bottom }
+    }
+
     pub(crate) fn sync(&mut self) {
         self.apply_fullscreen();
         FULL.set(self.user_full);
@@ -168,11 +176,11 @@ impl App {
         let side = self.side_w(r.right);
         let content = rect(side, top, r.right - side, (r.bottom - top).max(0));
         // Area WebView2: di dalam bingkai konten (`frame_box`), di bawah toolbar dan bar bookmark,
-        // lalu diberi napas `GAP` dari garis tepi kiri, kanan, dan bawah bingkai. Sisi atasnya
-        // mulai persis di bawah chrome (`chrome_h`) supaya toolbar tidak tertutup WebView2 —
-        // chrome digambar di atas bitmap yang hanya setinggi `chrome_h`.
+        // mengisi panel sampai garis bubble (`page_fill`) supaya tidak ada celah di antara tepi
+        // halaman dan border bubble. Sisi atasnya mulai persis di bawah chrome (`chrome_h`)
+        // supaya toolbar tidak tertutup WebView2 — chrome digambar di atas bitmap setinggi penuh.
         let f = self.frame_box(r.right, r.bottom);
-        let web_area = self.page_panel(&f, top);
+        let web_area = self.page_fill(&f, top);
         let resized = web_area != self.web || content != self.content && !self.minimized;
         if resized {
             self.content = content;
@@ -194,17 +202,22 @@ impl App {
         }
         let o = self.omni_rect(r.right);
         let h = self.s(19);
-        let (x, w) = (o.left + self.s(34), o.right - o.left - self.s(72) - self.offer_w);
+        let (x, w) = (o.left + self.s(30), o.right - o.left - self.s(38) - self.offer_w);
+        // Kotak alamat hanya tampil (dan berisi URL) saat pengguna mengeditnya: saat fokus
+        // atau baru mengetik. Di luar itu pil alamat digambar sendiri oleh `paint_chrome`.
         unsafe {
             let _ = SetWindowPos(self.edit, None, x, o.top + (o.bottom - o.top - h) / 2, w.max(0), h, SWP_NOZORDER | SWP_NOACTIVATE);
-            let want = !self.bar_hidden() && !self.set.side_tabs;
+            let editing = self.typed || GetFocus() == self.edit;
+            let want = editing && !self.bar_hidden() && !self.set.side_tabs && self.tabs[active].page != Page::Home;
             if IsWindowVisible(self.edit).as_bool() != want && !min {
                 let _ = ShowWindow(self.edit, if want { SW_SHOWNA } else { SW_HIDE });
             }
         }
         let t = &self.tabs[active];
         let now = (t.id, t.address().to_string());
-        if now != self.shown_url && !(self.typed && now.0 == self.shown_url.0) {
+        // Saat pengguna mengedit, teks kotak alamat miliknya; jangan ditimpa URL tab.
+        let editing = self.typed || unsafe { GetFocus() } == self.edit;
+        if !editing && now != self.shown_url {
             self.set_edit(&now.1);
             self.shown_url = now;
         }

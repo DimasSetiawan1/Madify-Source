@@ -152,10 +152,19 @@ impl App {
     }
 
     pub(crate) fn focus_url(&mut self) {
+        let t = &self.tabs[self.active];
+        let u = t.address().to_string();
+        // Saat diedit, kotak alamat menampilkan URL lengkap (bukan hanya domain).
+        self.shown_url = (t.id, u.clone());
+        if self.edit_text() != u {
+            self.set_edit(&u);
+        }
+        self.typed = true;
         unsafe {
             let _ = SetFocus(Some(self.edit));
             SendMessageW(self.edit, 0x00B1 /* EM_SETSEL */, Some(WPARAM(0)), Some(LPARAM(-1)));
         }
+        self.sync();
     }
 
 

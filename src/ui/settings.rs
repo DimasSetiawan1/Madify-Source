@@ -10,7 +10,7 @@ impl App {
         let area = self.panel;
         let (ga, gb) = self.grad();
         let ac = self.ac();
-        c.fill(&area, k.page);
+        c.fill(&area, op(k.content));
 
         let wide = area.right >= s(820);
         let nw = if wide { s(226) } else { s(64) };
@@ -366,7 +366,7 @@ impl App {
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
         let a = self.panel;
-        c.fill(&a, k.page);
+        c.fill(&a, op(k.content));
         let w = s(620).min(a.right - s(40));
         let x = (a.right - w) / 2;
         let y = ((a.top + a.bottom) / 2 - s(170)).max(a.top + s(16));

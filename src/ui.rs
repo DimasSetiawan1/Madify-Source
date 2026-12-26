@@ -209,7 +209,16 @@ impl App {
         let s = |v: i32| self.s(v);
         let side = if self.set.side_tabs { self.side_w(w) } else { 0 };
         let frame_right = w - side - s(EDGE);
-        frame_right - s(GAP + ACTION_W * ACTIONS)
+        frame_right - s(GAP)
+    }
+
+    /// Tinggi bar bookmark yang benar-benar digambar (0 bila disembunyikan, kosong, atau di Home).
+    pub(crate) fn book_h(&self) -> i32 {
+        if self.bar_hidden() || !self.set.bookmark_bar || self.marks.is_empty() || self.tabs[self.active].page == Page::Home {
+            0
+        } else {
+            self.s(BOOK_H)
+        }
     }
 
     /// Kotak alamat: di dalam bingkai konten, di antara tombol navigasi dan kelompok aksi kanan.
@@ -217,10 +226,14 @@ impl App {
     /// kelompok aksi.
     pub(super) fn omni_rect(&self, w: i32) -> RECT {
         let s = |v: i32| self.s(v);
-        let x = self.nav_x() + s(TOOL_BTN * 3 + GAP);
+        let x = self.nav_x() + s(TOOL_BTN * NAVS);
         let ax = self.action_x(w);
         let right = ax - s(GAP) - self.dl_pill_w(w) - self.ext_w() - s(96 + GAP);
-        rect(x, self.tool_y(), (right - x).max(s(60)), s(TOOL_BTN))
+        // Pil ramping di tengah ruang antara navigasi kiri dan aksi kanan.
+        let (space, gap) = ((right - x).max(0), s(GAP * 2));
+        let pw = s(OMNI_MAX).min((space - gap).max(s(60)));
+        let ph = s(OMNI_H);
+        rect(x + (space - pw) / 2, self.tool_y() + (s(TOOL_BTN) - ph) / 2, pw, ph)
     }
 
     /// Y bilah toolbar di dalam bingkai konten (di bawah bilah tab, di dalam garis tepi bingkai).
@@ -335,37 +348,39 @@ impl App {
         }
         let web = self.tabs[self.active].shown;
         let top = self.chrome_h();
-        let h = if web { top } else { r.bottom };
+        let h = r.bottom;
         if h == 0 {
             return;
         }
         let buf = Self::reuse_surface(&mut self.frame, dc, r.right, h);
         self.hits.clear();
+        self.active_tab = None;
         let side = self.content.left;
+        // Latar bilah tab dan bingkai jendela, untuk kedua jenis halaman (web maupun internal).
+        // WebView2 punya permukaan sendiri, jadi bingkai di sekelilingnya harus digambar di buffer
+        // ini; halaman internal menggambar panelnya sendiri lalu garis bubble menutup tepinya.
+        let outer = self.frame_box(r.right, r.bottom);
+        {
+            let c = Canvas::new(buf.dc);
+            c.fill(&rect(0, 0, buf.w, buf.h), self.frame_col(self.col()));
+            // Sudut luar bingkai (di luar path bubble) dibuang supaya jendela bergaya kaca.
+            c.corners(&outer, self.rs(R_FRAME), 0x00000000);
+        }
         if !web {
             self.scroll_max = 0;
             // Halaman selalu digambar mulai dari kiri nol, lalu digeser ke kanan bar tab samping.
             let real = self.content;
             let k = self.col();
             let base = self.frame_col(k);
-            let rad = self.rs(R_FRAME);
-            let backdrop = |surface: &Surface, frame: &RECT| {
-                let c = Canvas::new(surface.dc);
-                c.fill(&rect(0, 0, surface.w, surface.h), base);
-                c.round(frame, rad, op(k.content));
-                c.corners(frame, rad, base);
-            };
-            let outer = self.frame_box(real.right, r.bottom);
-            backdrop(&buf, &outer);
             let mut part = (side > 0).then(|| Self::reuse_surface(&mut self.side_frame, dc, real.right - side, h));
             let whole = &buf;
             let buf = part.as_ref().unwrap_or(whole);
             self.content = RECT { left: 0, right: real.right - side, ..real };
             // Bingkai konten halaman selebar ini; bagian atas halaman mulai di bawah chrome.
             let f = self.frame_box(buf.w, r.bottom);
-            self.panel = self.page_panel(&f, top);
+            self.panel = self.page_fill(&f, top);
             if side > 0 {
-                backdrop(buf, &f);
+                Canvas::new(buf.dc).fill(&rect(0, 0, buf.w, buf.h), base);
             }
             match self.tabs[self.active].page {
                 Page::Home => self.paint_home(buf),
@@ -379,14 +394,13 @@ impl App {
                 Page::Web => {
                     let c = Canvas::new(buf.dc);
                     let a = self.content;
-                    c.fill(&a, self.col().page);
+                    c.fill(&a, op(self.col().content));
                     let (cx, cy, d) = (a.right / 2, (a.top + a.bottom) / 2, self.s(76));
                     c.logo(cx - self.s(19), cy - self.s(20), self.s(38));
                     c.arc(&rect(cx - d / 2, cy - d / 2, d, d), self.s(3), op(self.ac()), self.spin, 100.0);
                 }
                 _ => self.paint_list(buf),
             }
-            buf.border_bottom(&f, self.s(6), op(k.line));
             self.content = real;
             self.panel = self.web;
             if let Some(p) = part.take() {
@@ -401,20 +415,29 @@ impl App {
             self.paint_chrome(&buf, r.right);
         }
         if web {
-            // Halaman web: bingkai dan bayangannya digambar chrome di atas WebView2.
+            // Halaman web: pinggir bingkai di sekeliling WebView2 (kiri, kanan, bawah) — WebView2
+            // punya permukaan sendiri yang menutupi buffer ini, jadi bingkainya harus digambar
+            // sebagai lapisan di luar area WebView2 (`web_area` = kotak yang sama dengan bounds).
             let k = self.col();
             let base = self.frame_col(k);
             let b = self.frame_box(r.right, r.bottom);
             let rad = self.rs(R_FRAME);
-            buf.mask(&b, rad, 0xff00_0000 | base);
-            buf.border_bottom(&b, self.s(6), 0xff00_0000 | k.line);
-            let sh = rect(b.left, b.bottom, b.right - b.left, self.s(10));
-            let mut i = 0;
-            while i < self.s(10) {
-                let a = (20.0 * (1.0 - i as f32 / self.s(10) as f32).powf(1.6)) as u32;
-                buf.shade(&rect(sh.left, b.bottom + i, sh.right - sh.left, 1), a << 24);
-                i += 1;
-            }
+            // Area yang ditutupi WebView2: dari tepi dalam bingkai sampai garis bubble.
+            let wa = self.page_panel(&b, top);
+            // Sisa bingkai di sekeliling WebView2 (kiri, kanan, bawah) diwarnai latar bingkai.
+            let c = Canvas::new(buf.dc);
+            c.fill(&rect(0, 0, wa.left, buf.h), base);
+            c.fill(&rect(wa.right, 0, buf.w - wa.right, buf.h), base);
+            c.fill(&rect(wa.left, wa.bottom, wa.right - wa.left, buf.h - wa.bottom), base);
+            // Sudut luar bingkai membulat (kaca).
+            c.corners(&b, rad, 0x00000000);
+        }
+        // Garis keliling bubble (tab aktif + panel), digambar paling akhir di atas chrome dan
+        // isi halaman — juga untuk halaman web, supaya border tab aktif + panel terlihat.
+        if let Some(tr) = self.active_tab {
+            let f = self.frame_box(r.right, r.bottom);
+            let k = self.col();
+            Canvas::new(buf.dc).bubble(&tr, &f, self.rs(R_TAB), self.rs(R_SEC), self.rs(R_FRAME), 0, op(k.border));
         }
         if side > 0 {
             let bar = Self::reuse_surface(&mut self.bar_frame, dc, side, r.bottom - top);

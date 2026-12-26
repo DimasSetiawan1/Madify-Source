@@ -45,7 +45,6 @@ pub(crate) fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd
         (false, false, true) => match v {
             VK_LEFT => Back,
             VK_RIGHT => Forward,
-            VK_HOME => Home,
             VK_D => FocusUrl,
             VK_P => Pip,
             _ => return None,
@@ -135,11 +134,6 @@ impl App {
                     v.forward();
                 }
             }
-            Cmd::Home => {
-                self.cur().page = Page::Home;
-                self.typed = false;
-                self.focus_content();
-            }
             Cmd::Star => {
                 let t = &self.tabs[self.active];
                 if t.page == Page::Web && !self.private {
@@ -158,6 +152,7 @@ impl App {
                     self.save_marks();
                 }
             }
+            Cmd::Share => self.share_page(),
             Cmd::History => self.open_page(Page::History),
             Cmd::Bookmarks => self.open_page(Page::Bookmarks),
             Cmd::Settings => self.open_page(Page::Settings),

@@ -56,6 +56,33 @@ pub(crate) fn button(
     hit
 }
 
+/// Tombol navigasi (Back, Forward, Share, Reload): ikon outline kecil tanpa latar;
+/// saat disorot hanya warnanya yang naik, tanpa kotak.
+pub(crate) fn nav(st: &Style, c: &Canvas, r: RECT, glyph: &str, h: Hit, enabled: bool) {
+    let k = st.k;
+    let g = if enabled { st.glow(h) } else { 0.0 };
+    let d = st.s(ICON + 4);
+    let gr = rect(r.left + (r.right - r.left - st.s(ICON)) / 2, r.top + (r.bottom - r.top - st.s(ICON)) / 2, d, d);
+    let fg = if enabled { lerp(k.dim, k.text, g) } else { k.faint };
+    c.text(glyph, &gr, &st.fonts.icon, fg, CENTER);
+}
+
+/// Tombol aksi cepat (bookmark, unduhan, tab baru, menu): persegi membulat tanpa latar,
+/// latar `hover` saat disorot, ikon garis di tengah.
+pub(crate) fn action(st: &Style, c: &Canvas, r: RECT, glyph: &str, h: Hit) -> (RECT, Hit) {
+    let k = st.k;
+    let g = st.glow(h);
+    if g > 0.0 {
+        let press = if st.pressed == Some(h) { st.s(2) } else { 0 };
+        c.round(&inset(&r, press), st.rs(R_CHIP), ((g * 255.0) as u32) << 24 | k.hover);
+    }
+    let d = st.s(ICON);
+    let gr = rect(r.left + (r.right - r.left - d) / 2, r.top + (r.bottom - r.top - d) / 2, d, d);
+    let fg = lerp(k.dim, k.text, g);
+    c.text(glyph, &gr, &st.fonts.icon, fg, CENTER);
+    (r, h)
+}
+
 pub(crate) fn ext_pin(
     st: &Style,
     c: &Canvas,

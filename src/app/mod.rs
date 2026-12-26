@@ -56,9 +56,9 @@ pub(crate) type Painted = (String, i32, i32, Vec<u32>);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cmd {
-    NewTab, CloseTab, Reopen, NextTab, PrevTab, TabN(usize), FocusUrl, Reload, Back, Forward, Home,
+    NewTab, CloseTab, Reopen, NextTab, PrevTab, TabN(usize), FocusUrl, Reload, Back, Forward,
     Star, History, Bookmarks, Downloads, Settings, Memory, Private, ToggleBar, Fullscreen, Print,
-    ZoomIn, ZoomOut, ZoomReset, Quit, Burn, Unfull,
+    ZoomIn, ZoomOut, ZoomReset, Quit, Burn, Unfull, Share,
     Pip, SideTabs, Extensions, Reader,
 }
 
@@ -196,9 +196,10 @@ pub enum Modal {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Hit {
-    Tab(u64), TabClose(u64), TabAudio(u64), NewTab, Back, Forward, Reload, Home, Star, Menu, Omni,
+    Tab(u64), TabClose(u64), TabAudio(u64), NewTab, Back, Forward, Reload, Star, Menu, Omni,
+    Share,
     Mark(usize), Wall, Row(usize), RowDel(usize), ClearHistory, AddMark,
-    Close, Max, Min, Meter, Burn, Shield, Nav(usize), Set(u8, u8), Group(u8),
+    Close, Max, Min, Meter, Nav(usize), Set(u8, u8), Group(u8),
     Downloads, PickDns, Upgrade, NoNews, Dl(usize, u8), Ext(usize, u8), Intro(u8), Login, Logout,
 }
 
@@ -239,6 +240,8 @@ pub struct App {
     pub(crate) hover: Option<Hit>,
     pub(crate) pressed: Option<Hit>,
     pub(crate) tab_w: i32,
+    /// Kotak tab aktif (koordinat jendela) dari gambar terakhir; dipakai untuk border bubble.
+    pub(crate) active_tab: Option<RECT>,
     pub(crate) scroll: i32,
     pub(crate) typed: bool,
     pub(crate) shown_url: (u64, String),
@@ -379,6 +382,7 @@ impl App {
             hover: None,
             pressed: None,
             tab_w: 1,
+            active_tab: None,
             scroll: 0,
             typed: false,
             shown_url: (0, "\0".into()),
@@ -486,7 +490,9 @@ pub(crate) use commands::key_to_cmd;
 #[cfg(test)]
 pub(crate) use commands::map_key;
 pub(crate) use layout::{Colors, Fonts, NOTICE, colors};
-pub(crate) use modal::{date, run_modal, when, win_text};
+#[cfg(test)]
+pub(crate) use modal::date;
+pub(crate) use modal::{run_modal, when, win_text};
 #[cfg(test)]
 pub(crate) use nav::{
     completion_decision, decide_completion_off, enter_target, inline_completion,

@@ -42,6 +42,8 @@ Selamat pagi|Good morning|Buenos días|早上好
 Selamat siang|Good afternoon|Buenas tardes|下午好
 Selamat sore|Good afternoon|Buenas tardes|下午好
 Selamat malam|Good evening|Buenas noches|晚上好
+Senang melihatmu lagi|Welcome back|Bienvenido de nuevo|欢迎回来
+Mau cari apa hari ini?|What are you looking for today?|¿Qué buscas hoy?|今天想找什么？
 Cari di web atau ketik alamat|Search the web or type an address|Busca en la web o escribe una dirección|搜索网络或输入网址
 {} iklan dan pelacak diblokir|{} ads and trackers blocked|{} anuncios y rastreadores bloqueados|已拦截 {} 个广告和跟踪器
 Wallpaper|Wallpaper|Fondo|壁纸

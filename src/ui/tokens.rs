@@ -29,20 +29,23 @@ pub struct Palette {
     pub faint: u32,
     /// Tab privat: bingkai bernuansa ungu.
     pub private: u32,
+    /// Garis keliling bubble (tab aktif + panel).
+    pub border: u32,
 }
 
 pub const DARK: Palette = Palette {
-    frame: 0x0f0f12,
-    content: 0x17171a,
-    page: 0x121215,
-    field: 0x1f1f23,
-    line: 0x2a2a2f,
-    hover: 0x26262b,
-    press: 0x2f2f35,
-    text: 0xf2f2f4,
-    dim: 0x9c9ca6,
-    faint: 0x5d5d66,
-    private: 0x18141f,
+    frame: 0x111219,
+    content: 0x16171f,
+    page: 0x0f1017,
+    field: 0x1d1e29,
+    line: 0x2a2c3a,
+    hover: 0x242534,
+    press: 0x2e3040,
+    text: 0xf4f5fb,
+    dim: 0x9da0b3,
+    faint: 0x5b5e72,
+    private: 0x1a1627,
+    border: 0x26ffffff,
 };
 
 pub const LIGHT: Palette = Palette {
@@ -57,12 +60,25 @@ pub const LIGHT: Palette = Palette {
     dim: 0x62626b,
     faint: 0xa2a2aa,
     private: 0xece8f2,
+    border: 0x1f000000,
 };
 
 // ---- radius sudut (px, DPI 96) ----
 
 /// Sudut bingkai konten (dan kaki tab aktif).
-pub const R_FRAME: i32 = 8;
+pub const R_FRAME: i32 = 12;
+/// Sudut atas tab aktif yang membungkus halaman.
+pub const R_TAB: i32 = 10;
+/// Radius lengkung terbalik di kedua sisi tab aktif (transisi ke tepi panel).
+pub const R_SEC: i32 = 8;
+/// Lebar tab aktif supaya judulnya terbaca.
+pub const TAB_ACT: i32 = 160;
+/// Tinggi pil address bar.
+pub const OMNI_H: i32 = 28;
+/// Lebar maksimum pil address bar.
+pub const OMNI_MAX: i32 = 480;
+/// Sudut jendela: semua sudut membulat seperti kaca.
+pub const R_WINDOW: i32 = 16;
 /// Sudut tombol jendela saat disorot.
 pub const R_WIN: i32 = 4;
 /// Sudut tombol dan kotak isian.
@@ -80,9 +96,9 @@ pub const R_FAV: i32 = 4;
 
 /// Tinggi bilah tab (area tab dan tombol jendela). Tab mengisi tinggi ini sampai ke garis atas
 /// bingkai konten; kaki tab aktif (lihat `Canvas::seam`) turun melewati garis itu.
-pub const TAB_H: i32 = 40;
+pub const TAB_H: i32 = 36;
 /// Tinggi bilah toolbar di dalam bingkai konten.
-pub const TOOL_H: i32 = 40;
+pub const TOOL_H: i32 = 34;
 /// Tinggi bar bookmark di bawah toolbar.
 pub const BOOK_H: i32 = 32;
 /// Lebar tombol jendela (minimize, maximize, close).
@@ -90,7 +106,7 @@ pub const WIN_W: i32 = 46;
 /// Tinggi tombol jendela.
 pub const WIN_H: i32 = 32;
 /// Lebar ikon tab yang disematkan.
-pub const PIN_W: i32 = 40;
+pub const PIN_W: i32 = 38;
 /// Lebar tab paling lebar.
 pub const TAB_MAX: i32 = 216;
 
@@ -107,15 +123,15 @@ pub const TAB_PAD: i32 = 10;
 /// Ukuran favicon di tab.
 pub const FAV: i32 = 16;
 /// Ukuran tombol ikon di toolbar.
-pub const TOOL_BTN: i32 = 32;
+pub const TOOL_BTN: i32 = 28;
 /// Ukuran ikon (glyph) tombol aksi kanan dan navigasi.
 pub const ICON: i32 = 16;
 /// Lebar tombol aksi kanan (bookmark, unduhan, tab baru, menu).
-pub const ACTION_W: i32 = 36;
+pub const ACTION_W: i32 = 30;
+/// Jumlah tombol navigasi di kiri atas (Back, Forward, Share, Reload).
+pub const NAVS: i32 = 4;
 /// Jumlah tombol aksi kanan yang selalu ada.
 pub const ACTIONS: i32 = 4;
-/// Jarak antara tombol jendela dan pemisahnya dari avatar.
-pub const WIN_GAP: i32 = 2;
 
 /// Ikon tombol jendela digambar sendiri dengan GDI+ (garis 1px), bukan glyph font,
 /// supaya bentuknya sama di Windows 10 dan 11.
