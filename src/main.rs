@@ -373,23 +373,31 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 b.blit_over(dc, &src, 0, 0, 0);
                 true
             });
-            if msg == WM_PAINT {
-                if painted {
-                    // Teks dan kursor saja: latarnya sudah dari frame.
-                    let _ = CallWindowProcW(Some(old), hwnd, msg, wp, lp);
-                } else {
-                    let _ = CallWindowProcW(Some(old), hwnd, msg, wp, lp);
-                }
+            if msg == WM_PAINT && painted {
+                // Jangan teruskan WM_PAINT ke Edit: ia akan BeginPaint lagi dan hanya melukis
+                // area yang invalid (sekitar kursor), sisanya teks lama tetap menempel di layar
+                // sehingga tampak tertimpa. WM_PRINTCLIENT melukis seluruh kotak ke DC kita.
+                let _ = CallWindowProcW(Some(old), hwnd, WM_PRINTCLIENT, WPARAM(dc.0 as _), LPARAM((PRF_CLIENT | PRF_ERASEBKGND) as isize));
                 let _ = EndPaint(hwnd, &ps);
                 LRESULT(0)
+            } else if msg == WM_PAINT {
+                let _ = EndPaint(hwnd, &ps);
+                CallWindowProcW(Some(old), hwnd, msg, wp, lp)
             } else {
-                if !painted {
-                    return CallWindowProcW(Some(old), hwnd, msg, wp, lp);
-                }
                 CallWindowProcW(Some(old), hwnd, msg, wp, lp)
             }
         }
-        _ => CallWindowProcW(Some(old), hwnd, msg, wp, lp),
+        _ => {
+            let r = CallWindowProcW(Some(old), hwnd, msg, wp, lp);
+            // Edit bawaan menggambar sendiri perubahannya dengan latar tembus (WM_CTLCOLOREDIT):
+            // hanya bagian sekitar kursor yang dilukis ulang, sisa teks lama tidak dihapus
+            // sehingga tampak tertimpa saat menyisip di tengah. Minta lukis ulang seluruh kotak
+            // supaya `WM_PAINT` di atas menyalin ulang latar pil lalu menggambar semua teks.
+            if matches!(msg, WM_CHAR | WM_PASTE | WM_CUT | WM_CLEAR | WM_UNDO | 0x00B1 /* EM_SETSEL */ | 0x00C2 /* EM_REPLACESEL */ | 0x00B7 /* EM_SCROLLCARET */) {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
+            r
+        }
     }
 }
 
