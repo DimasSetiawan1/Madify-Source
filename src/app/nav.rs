@@ -332,7 +332,7 @@ impl App {
         let mut r = RECT::default();
         unsafe {
             let _ = GetClientRect(self.hwnd, &mut r);
-            let o = self.omni_rect(r.right);
+            let o = if self.cur().page == Page::Home { self.home_pill() } else { self.omni_rect(r.right) };
             let mut p = POINT { x: o.left, y: o.bottom + self.s(2) };
             let _ = ClientToScreen(self.hwnd, &mut p);
             let h = self.s(40) * self.sugg.len() as i32;

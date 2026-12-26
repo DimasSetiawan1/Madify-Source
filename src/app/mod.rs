@@ -41,6 +41,10 @@ thread_local! {
     /// memintanya juga saat `APP` sedang dipinjam (kalau gagal, kotaknya jadi putih).
     pub static EDIT_COLORS: Cell<(COLORREF, COLORREF, HBRUSH)> =
         const { Cell::new((COLORREF(0), COLORREF(0), HBRUSH(std::ptr::null_mut()))) };
+    /// Kotak alamat sedang duduk di pil beranda: latarnya tembus, digambar dari frame utama
+    /// (`App::frame`) supaya menyatu dengan pil. Terpisah dari `APP` karena `WM_CTLCOLOREDIT`
+    /// datang saat `APP` sedang dipinjam.
+    pub static EDIT_CLEAR: Cell<bool> = const { Cell::new(false) };
 }
 
 pub const WM_DRAIN: u32 = WM_APP + 1;
@@ -262,6 +266,9 @@ pub struct App {
     pub(crate) wall: Option<(String, Surface)>,
     /// Surface gambar utama yang dipakai ulang selama ukurannya tidak berubah.
     pub(crate) frame: Option<Surface>,
+    /// Salinan frame terakhir, terpisah dari `frame` (yang dipinjam `paint`), untuk
+    /// melukis ulang latar kotak alamat beranda saat EDIT meminta hapus latar.
+    pub(crate) backdrop: Option<Surface>,
     /// Surface untuk bar tab samping, dipakai ulang dengan cara yang sama.
     pub(crate) side_frame: Option<Surface>,
     /// Surface untuk bar tab samping yang digambar di atas konten.
@@ -399,6 +406,7 @@ impl App {
             windowed: None,
             wall: None,
             frame: None,
+            backdrop: None,
             side_frame: None,
             bar_frame: None,
             painting: None,
@@ -500,4 +508,5 @@ pub(crate) use nav::{
 };
 #[cfg(test)]
 pub(crate) use sleep::{SleepAction, SleepPolicy, burn_due, keep_wallpaper};
+pub(crate) use sleep::edit_want;
 pub(crate) use tabs::{Page, Tab};

@@ -221,6 +221,18 @@ impl App {
         }
     }
 
+    /// Pil pencarian di beranda (tempat kotak ketik alamat duduk): satu-satunya kotak
+    /// alamat di Home — toolbar atas tidak menggambar pil alamat sendiri di sana.
+    pub(super) fn home_pill(&self) -> RECT {
+        let s = |v: i32| self.s(v);
+        let (w, h) = (self.panel.right.max(1), (self.panel.bottom - self.panel.top).max(1));
+        let (cx, cy) = (w / 2, self.panel.top + h / 2);
+        let logo = s(56);
+        let ly = cy - s(126);
+        let bw = s(420).min(w - s(48));
+        rect(cx - bw / 2, ly + logo + s(104), bw, s(48))
+    }
+
     /// Kotak alamat: di dalam bingkai konten, di antara tombol navigasi dan kelompok aksi kanan.
     /// Ujung kanannya dikurangi pil unduhan, gugus ekstensi, dan pil meter yang duduk di kiri
     /// kelompok aksi.
@@ -446,6 +458,18 @@ impl App {
             self.bar_frame = Some(bar);
         }
         buf.copy_to(dc, 0, 0);
+        // Salinan frame untuk kotak alamat beranda (yang latarnya tembus): `backdrop` terpisah
+        // dari `frame` karena `paint` masih meminjam `buf` sampai di sini.
+        let need = matches!(self.tabs[self.active].page, Page::Home) && !web;
+        match (&mut self.backdrop, need) {
+            (_, false) => self.backdrop = None,
+            (Some(b), true) if b.w == buf.w && b.h == buf.h => buf.copy_to(b.dc, 0, 0),
+            _ => {
+                let b = Surface::new(dc, buf.w, buf.h);
+                buf.copy_to(b.dc, 0, 0);
+                self.backdrop = Some(b);
+            }
+        }
         self.frame = Some(buf);
         if self.scroll > self.scroll_max {
             // Isi halaman memendek (baris dihapus, jendela membesar): gambar ulang pada posisi yang sah.

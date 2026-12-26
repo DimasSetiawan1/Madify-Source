@@ -92,6 +92,7 @@ impl App {
             crate::frame_mode(self.hwnd, self.dark, self.col().bar);
             let _ = SetWindowTheme(self.edit, if self.dark { w!("DarkMode_Explorer") } else { w!("Explorer") }, None);
             let _ = InvalidateRect(Some(self.edit), None, true);
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
     }
 
@@ -200,15 +201,25 @@ impl App {
                 t.seen = Instant::now();
             }
         }
-        let o = self.omni_rect(r.right);
+        let home = self.tabs[active].page == Page::Home;
+        let o = if home { self.home_pill() } else { self.omni_rect(r.right) };
         let h = self.s(19);
-        let (x, w) = (o.left + self.s(30), o.right - o.left - self.s(38) - self.offer_w);
+        let (x, w) = if home {
+            // Kotak ketik alamat di beranda duduk di pil tengah, bukan di pil omni toolbar.
+            (o.left + self.s(22), o.right - o.left - self.s(84))
+        } else {
+            (o.left + self.s(30), o.right - o.left - self.s(38) - self.offer_w)
+        };
+        // Di beranda kotak alamat tidak punya latar sendiri: pilnya digambar `paint_home`,
+        // teks dan kursor EDIT digambar di atasnya (lihat `WM_CTLCOLOREDIT`).
+        EDIT_CLEAR.set(home);
         // Kotak alamat hanya tampil (dan berisi URL) saat pengguna mengeditnya: saat fokus
-        // atau baru mengetik. Di luar itu pil alamat digambar sendiri oleh `paint_chrome`.
+        // atau baru mengetik. Di luar itu pil alamat digambar sendiri oleh `paint_chrome`
+        // (di Home: pil tengah oleh `paint_home`).
         unsafe {
             let _ = SetWindowPos(self.edit, None, x, o.top + (o.bottom - o.top - h) / 2, w.max(0), h, SWP_NOZORDER | SWP_NOACTIVATE);
             let editing = self.typed || GetFocus() == self.edit;
-            let want = editing && !self.bar_hidden() && !self.set.side_tabs && self.tabs[active].page != Page::Home;
+            let want = crate::app::edit_want(editing, self.bar_hidden(), self.set.side_tabs);
             if IsWindowVisible(self.edit).as_bool() != want && !min {
                 let _ = ShowWindow(self.edit, if want { SW_SHOWNA } else { SW_HIDE });
             }

@@ -188,6 +188,8 @@ impl App {
         // (digambar Windows) menutup pil saat fokus atau pengguna mengetik.
         let editing = focused || self.typed;
         let orad = (o.bottom - o.top) / 2;
+        self.offer_w = 0;
+        if page != Page::Home {
         self.hits.push((o, Hit::Omni));
         let g = self.glow(Hit::Omni);
         let fill = lerp(k.field, k.hover, g * 0.7);
@@ -238,6 +240,7 @@ impl App {
                     self.offer_w = bw + s(8) + tail;
                 }
             }
+        }
         }
 
         // Meter Api: isi pil mengikuti pemakaian memori

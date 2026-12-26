@@ -37,6 +37,11 @@ const MENU: PCWSTR = w!("MadifyMenu");
 pub const EXTWIN: PCWSTR = w!("MadifyEkstensi");
 const COPY_ID: usize = 0x4d414459;
 
+thread_local! {
+    /// WndProc asli kotak alamat (EDIT bawaan), digantikan `edit_proc`.
+    static EDIT_OLD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
 fn main() {
     let mut private = false;
     let mut url = None;
@@ -150,6 +155,10 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
         WINDOW_EX_STYLE(0), w!("EDIT"), None, WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
         0, 0, 10, 10, Some(hwnd), Some(HMENU(1 as _)), Some(inst), None,
     )?;
+    // Kotak alamat dilukis di atas gambar jendela sendiri, bukan di atas latarnya sendiri
+    // (`WM_CTLCOLOREDIT` + `WM_ERASEBKGND` di `edit_proc`): di beranda tembus, di halaman lain
+    // tetap kotak berwarna `field`.
+    EDIT_OLD.set(SetWindowLongPtrW(edit, GWLP_WNDPROC, edit_proc as *const () as isize));
     let popup = CreateWindowExW(
         WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, POPUP, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
     )?;
@@ -330,6 +339,60 @@ fn client_xy(hwnd: HWND, l: LPARAM) -> (i32, i32) {
     (p.x, p.y)
 }
 
+/// Kotak alamat milik Edit bawaan, tetapi di beranda tidak punya latar: latarnya dilukis
+/// ulang dari salinan frame utama (`App::backdrop`) supaya pil beranda yang ada di belakangnya
+/// terlihat menyatu, lalu teks dan kursor digambar Edit di atasnya.
+unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let old: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT = std::mem::transmute(EDIT_OLD.get());
+    if !app::EDIT_CLEAR.get() {
+        return CallWindowProcW(Some(old), hwnd, msg, wp, lp);
+    }
+    match msg {
+        // Latar tembus: tidak menghapus apa pun. Pil beranda di belakangnya dibiarkan utuh.
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT | WM_PRINTCLIENT => {
+            // Salin potongan frame utama (pil beranda) ke DC kotak ini dulu, baru Edit melukis
+            // teks dan kursor di atasnya. Tanpa ini latar kotak jadi hitam/putih polos.
+            let mut r = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut r);
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            let mut p = POINT { x: r.left, y: r.top };
+            let main = APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(|a| a.hwnd)));
+            if let Some(main) = main {
+                let _ = ScreenToClient(main, &mut p);
+            }
+            let mut ps = PAINTSTRUCT::default();
+            let dc = if msg == WM_PAINT { BeginPaint(hwnd, &mut ps) } else { HDC(wp.0 as _) };
+            let painted = APP.with(|a| {
+                let Ok(a) = a.try_borrow() else { return false };
+                let Some(b) = a.as_ref().and_then(|a| a.backdrop.as_ref()) else { return false };
+                if p.x < 0 || p.y < 0 || p.x + w > b.w || p.y + h > b.h {
+                    return false;
+                }
+                let src = RECT { left: p.x, top: p.y, right: p.x + w, bottom: p.y + h };
+                b.blit_over(dc, &src, 0, 0, 0);
+                true
+            });
+            if msg == WM_PAINT {
+                if painted {
+                    // Teks dan kursor saja: latarnya sudah dari frame.
+                    let _ = CallWindowProcW(Some(old), hwnd, msg, wp, lp);
+                } else {
+                    let _ = CallWindowProcW(Some(old), hwnd, msg, wp, lp);
+                }
+                let _ = EndPaint(hwnd, &ps);
+                LRESULT(0)
+            } else {
+                if !painted {
+                    return CallWindowProcW(Some(old), hwnd, msg, wp, lp);
+                }
+                CallWindowProcW(Some(old), hwnd, msg, wp, lp)
+            }
+        }
+        _ => CallWindowProcW(Some(old), hwnd, msg, wp, lp),
+    }
+}
+
 /// Tebal bingkai yang tidak terlihat di tepi jendela.
 unsafe fn frame_px(hwnd: HWND) -> i32 {
     let d = GetDpiForWindow(hwnd).max(96);
@@ -381,6 +444,12 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let dc = HDC(wp.0 as _);
             SetTextColor(dc, fg);
             SetBkColor(dc, bg);
+            if app::EDIT_CLEAR.get() {
+                // Beranda: latar kotak alamat tembus, latarnya sudah digambar pil (`paint_home`).
+                // Kursor/selection memakai warna teks balik, kuas kosong supaya latar tidak ditimpa.
+                SetBkMode(dc, TRANSPARENT);
+                return LRESULT(GetStockObject(NULL_BRUSH).0 as isize);
+            }
             return LRESULT(brush.0 as isize);
         }
         WM_COMMAND if lp.0 != 0 => match (wp.0 >> 16) as u32 {

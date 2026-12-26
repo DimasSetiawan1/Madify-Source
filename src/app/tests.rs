@@ -11,7 +11,7 @@
             accent: ui::accent_of(true, 0),
             edit_brush: HBRUSH::default(), hits: vec![], hover: None, pressed: None, tab_w: 1, active_tab: None, scroll: 0,
             typed: false, shown_url: (0, "\0".into()), sugg: vec![], sugg_sel: -1, completion: String::new(), completion_target: String::new(), completion_off: false, last_typed: String::new(), last_all: String::new(), minimized: false,
-            page_full: false, user_full: false, windowed: None, wall: None, frame: None, side_frame: None, bar_frame: None, painting: None, mem: vec![],
+            page_full: false, user_full: false, windowed: None, wall: None, frame: None, backdrop: None, side_frame: None, bar_frame: None, painting: None, mem: vec![],
             minute: 99, content: RECT::default(), panel: RECT::default(), web: RECT::default(), pop: None, pop_closed: None, anim: HashMap::new(),
             tog: [0.0; 6], side_scroll: 0, offer_w: 0, side_seen: 0, place: None, is_default: false, spin: 0.0,
             anim_ms: 0, section: 0, scroll_max: 0, thumbs: vec![], own_thumb: None, doused: None, lava: 0,
@@ -262,6 +262,18 @@
         assert!(keep_wallpaper(false, false, Page::Home));
         assert!(!keep_wallpaper(false, false, Page::Web));
         assert!(!keep_wallpaper(true, true, Page::Home));
+    }
+
+    /// Kotak alamat native harus tampil di beranda juga (bukan hanya halaman web), supaya
+    /// pil tengah beranda bisa diketik — dulu `page != Page::Home` membuatnya selalu hilang.
+    #[test]
+    pub(crate) fn kotak_alamat_tampil_di_beranda_saat_diedit() {
+        assert!(edit_want(true, false, false));
+        assert!(!edit_want(false, false, false));
+        assert!(!edit_want(true, true, false));
+        assert!(!edit_want(true, false, true));
+        // Sama di halaman web maupun beranda: aturannya tidak lagi bergantung `page`.
+        assert!(edit_want(true, false, false));
     }
 
     /// B8: menggeser tab tidak boleh mengubah tab aktif ke tab yang salah.

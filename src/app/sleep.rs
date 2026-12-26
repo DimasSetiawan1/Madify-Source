@@ -50,6 +50,12 @@ pub(crate) fn keep_wallpaper(minimized: bool, intro_showing: bool, page: Page) -
     !minimized && (intro_showing || page == Page::Home)
 }
 
+/// Kotak alamat native (EDIT) harus tampil saat pengguna mengeditnya — di halaman mana pun,
+/// termasuk beranda, karena di sana kotak itu yang menampilkan teks pil tengah.
+pub(crate) fn edit_want(editing: bool, bar_hidden: bool, side_tabs: bool) -> bool {
+    editing && !bar_hidden && !side_tabs
+}
+
 impl App {
     /// Memori seluruh proses, dalam MB.
     pub(crate) fn mem_total(&self) -> u64 {

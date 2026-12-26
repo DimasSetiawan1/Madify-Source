@@ -108,6 +108,13 @@ impl Surface {
             let _ = BitBlt(dc, x, y, self.w, self.h, Some(self.dc), 0, 0, SRCCOPY);
         }
     }
+    /// Salin `r` (koordinat surface) ke `(x, y)` di `dc`; warna kunci `key` tidak ikut tersalin.
+    pub fn blit_over(&self, dc: HDC, r: &RECT, x: i32, y: i32, key: u32) {
+        unsafe {
+            let _ = TransparentBlt(dc, x, y, r.right - r.left, r.bottom - r.top, self.dc, r.left, r.top, r.right - r.left, r.bottom - r.top, key);
+        }
+    }
+
     /// Lapisan warna tembus pandang di atas satu area (lewat kanvas sementara).
     #[allow(dead_code)]
     pub fn shade(&self, r: &RECT, argb: u32) {

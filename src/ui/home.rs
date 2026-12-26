@@ -71,15 +71,19 @@ impl App {
         c.text(&title, &rect(0, ly + logo + s(36), w, s(52)), &self.fonts.hello, 0xf4f5fb, CENTER);
 
         // Kotak pencarian: pil semi-transparan, border tipis, tombol kirim bulat putih di kanan.
-        let bw = s(420).min(w - s(48));
-        let bh = s(48);
-        let b = rect(cx - bw / 2, ly + logo + s(104), bw, bh);
+        // Pil beranda: tempat ketik alamat. Teks placeholder milik kotak EDIT asli (yang
+        // menutupi pil saat beranda hendak diketik), jadi di sini hanya digambar saat kosong.
+        let b = self.home_pill();
+        let bw = b.right - b.left;
         let v = self.glow(Hit::Omni);
+        let editing = self.typed || unsafe { GetFocus() } == self.edit;
         c.round(&inset(&b, -s(2)), s(26), ((v * 40.0) as u32) << 24 | 0x00ffffff);
         c.round(&b, s(24), 0xa6141420);
         c.ring(&b, s(24), s(1), ((72.0 + v * 90.0) as u32) << 24 | 0x00ffffff, ((72.0 + v * 90.0) as u32) << 24 | 0x00ffffff);
-        let placeholder = tr("Cari di web atau ketik alamat");
-        c.text(&placeholder, &rect(b.left + s(22), b.top, bw - s(84), bh), &self.fonts.semi, lerp(0x9a9aae, 0xe7e8f5, v), LEFT);
+        if !editing {
+            let placeholder = tr("Cari di web atau ketik alamat");
+            c.text(&placeholder, &rect(b.left + s(22), b.top, bw - s(84), b.bottom - b.top), &self.fonts.semi, lerp(0x9a9aae, 0xe7e8f5, v), LEFT);
+        }
         let go = rect(b.right - s(42), b.top + s(6), s(36), s(36));
         c.round(&go, s(18), lerp(0xf4f5fb, 0xffffff, v));
         // panah kanan digambar langsung supaya tidak bergantung pada pemetaan glyph font ikon
