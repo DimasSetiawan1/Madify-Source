@@ -172,6 +172,10 @@ pub enum Ev {
     Import(PathBuf),
     Ext(ExtEv),
     ExtMsg,
+    /// Satu perintah dari CLI (lihat `ipc`).
+    Ipc(serde_json::Value),
+    /// Hasil `Runtime.evaluate` untuk perintah `eval`.
+    IpcResult(serde_json::Value),
 }
 
 pub enum Modal {
@@ -483,6 +487,7 @@ impl App {
 
 mod commands;
 mod handle;
+pub(crate) mod ipc;
 mod input;
 mod layout;
 mod modal;
@@ -495,7 +500,6 @@ mod updates;
 pub(crate) mod tests;
 
 pub(crate) use commands::key_to_cmd;
-#[cfg(test)]
 pub(crate) use commands::map_key;
 pub(crate) use layout::{Colors, Fonts, NOTICE, colors};
 #[cfg(test)]

@@ -11,6 +11,7 @@ mod gfx_tokens {
 }
 mod gfx;
 mod lang;
+mod ipc;
 
 use app::{dispatch, drain, key_to_cmd, App, Ev, APP, MAIN, SETTING_TEXT, WM_DRAIN};
 use std::collections::hash_map::DefaultHasher;
@@ -45,7 +46,16 @@ thread_local! {
 fn main() {
     let mut private = false;
     let mut url = None;
-    for a in std::env::args().skip(1) {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    // Kendali CLI: proses ini hanya mengirim perintah, tidak membuka jendela.
+    if let Some(code) = ipc::run(&argv) {
+        std::process::exit(code);
+    }
+    // Jembatan IPC mati secara bawaan; hanya hidup bila diminta lewat `--ipc`.
+    if argv.iter().any(|a| a == "--ipc") {
+        std::env::set_var("MADIFY_IPC", "1");
+    }
+    for a in argv {
         if a == "--private" {
             private = true;
         } else if !a.starts_with("--") {
@@ -557,6 +567,11 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             if c.dwData == COPY_ID && !c.lpData.is_null() && c.cbData < 8192 {
                 let b = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
                 app::post(Ev::Go(String::from_utf8_lossy(b).into_owned()));
+            } else if c.dwData == app::ipc::COPY_IPC && !c.lpData.is_null() && c.cbData < 8192 {
+                if app::ipc::allowed() {
+                    let b = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
+                    app::ipc::handle(&String::from_utf8_lossy(b));
+                }
             }
             return LRESULT(1);
         }

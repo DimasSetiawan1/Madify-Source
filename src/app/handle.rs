@@ -7,6 +7,8 @@ impl App {
         let Some(paint) = self.route(ev) else { return };
         self.sync();
         self.drive();
+        // Balasan CLI ditulis setelah `sync` supaya rect yang dilaporkan sudah final.
+        ipc::flush(self);
         if paint {
             let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
         }
@@ -163,6 +165,8 @@ impl App {
                 Some(false)
             }
             Ev::PopBlur => Some(self.on_pop_blur()),
+            Ev::Ipc(v) => Some(self.on_ipc(v)),
+            Ev::IpcResult(v) => Some(self.on_ipc_result(v)),
         }
     }
 }

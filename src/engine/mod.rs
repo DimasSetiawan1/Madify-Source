@@ -411,6 +411,16 @@ impl View {
         let _ = unsafe { self.ctl.ZoomFactor(&mut z) };
         z
     }
+    /// Jalankan JS di halaman lalu kirim hasilnya ke `Ev::IpcResult`. Dipakai CLI.
+    pub fn eval(&self, js: &str) {
+        let ask = serde_json::json!({ "expression": js, "userGesture": true, "returnByValue": true });
+        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, r| {
+            let v: serde_json::Value = serde_json::from_str(&r).unwrap_or_default();
+            post(Ev::IpcResult(v["result"]["result"].clone()));
+            Ok(())
+        }));
+        let _ = unsafe { self.web.CallDevToolsProtocolMethod(windows::core::w!("Runtime.evaluate"), &HSTRING::from(ask.to_string()), &done) };
+    }
     pub fn zoom(&self, step: f64) {
         unsafe {
             let mut z = 1.0;

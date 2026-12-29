@@ -59,6 +59,42 @@ Please keep the code style consistent with what is already there. By contributin
 
 Google sign-in needs a `google.json` OAuth client file from Google Cloud. It is read at build time (and at runtime from beside `Madify.exe` or the data folder) and is intentionally **git-ignored** — it is never committed. The browser builds and runs fine without it; Google sign-in is simply disabled.
 
+## CLI control (automation)
+
+Madify can be driven from a script, which is how the end-to-end tests work. Start the browser with `--ipc` — the bridge stays off otherwise — then send it commands from another process:
+
+```powershell
+.\Madify.exe --ipc
+.\Madify.exe --cli get
+.\Madify.exe --cli cmd new_tab
+.\Madify.exe --cli type "kucing lucu"
+.\Madify.exe --cli enter
+```
+Every command prints one JSON object, `{"ok":true,...}` or `{"ok":false,"error":"..."}`, and exits non-zero on failure. `get` returns the whole window state: `url`, `title`, `page`, `edit`, `tabs`, `active`, `loading`, `user_full`, content and client rects, `dpi`.
+
+- `get` — print the window state
+- `cmd <name>` — run a browser command (`new_tab`, `fullscreen`, `reload`, `tab <n>`, …)
+- `go <url>` / `nav <url>` — go to a URL in the active tab
+- `type <text>` / `enter` / `key <F11> [--ctrl]` — address bar and keyboard
+- `click <x> <y> [button]` / `wheel <delta>` — mouse, in content coordinates
+- `eval <js>` — run JavaScript in the active page
+- `script <file.json>` — run a list of steps (below)
+
+`--timeout <ms>` sets how long to wait for a reply (default 15 s). Exit code 2 means Madify is not running, 3 means it did not answer.
+
+A script is a JSON array. Each step may act (`do`/`op`), wait, and assert a key against a literal value (`is`) or against another key of the same reply (`eq`):
+```json
+[
+  { "do": "cmd", "args": ["unfull"], "wait": 300 },
+  { "do": "cmd", "args": ["fullscreen"], "wait": 300 },
+  { "assert": "content", "eq": "client" },
+  { "do": "type", "args": ["madify cli"], "assert": "edit", "is": "madify cli" },
+  { "do": "enter", "wait_url": "google" },
+  { "assert": "page", "is": "web" }
+]
+```
+`wait` is a pause after the action and `wait_url` waits until the URL contains that text. A step with only `assert` reads the current state. The script stops at the first failure and exits 1. Assertions on `edit` must sit on the `type` step: the address bar is cleared before the next step sees it.
+
 ## License
 
 [MIT](LICENSE) © 2026 madriztra.
