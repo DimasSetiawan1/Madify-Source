@@ -198,7 +198,7 @@ fn batik(x: f32, y: f32, ar: f32) -> Rgb {
     let ember = mix(hex(0x4a0f1c), hex(0xff5a2a), 0.10 + 0.90 * light);
     let mut c = cloth;
     // empat kelopak lonjong ke arah diagonal
-    let (a, b) = ((fx + fy) * 0.7071, (fx - fy) * 0.7071);
+    let (a, b) = ((fx + fy) * std::f32::consts::FRAC_1_SQRT_2, (fx - fy) * std::f32::consts::FRAC_1_SQRT_2);
     let petal = |along: f32, across: f32| ((along.abs() - 0.36) / 0.29).powi(2) + (across / 0.165).powi(2);
     let p = petal(a, b).min(petal(b, a)).sqrt();
     c = mix(c, ember, smooth(1.0, 0.94, p) * 0.55);
@@ -295,14 +295,14 @@ mod tests {
 
     #[test]
     fn semua_adegan_bisa_dilukis() {
-        for i in 0..NAMES.len() {
-            for (w, h) in [(1, 1), (64, 40), (7, 300)] {
-                let p = render(i, 0.5, 3, w, h);
-                assert_eq!(p.len(), w * h);
-            }
-            let p = render(i, 0.5, 3, 160, 90);
-            assert!(p.iter().any(|c| *c != p[0]), "{} polos", NAMES[i]);
-        }
+        for (i, name) in NAMES.iter().enumerate() {
+                    for (w, h) in [(1, 1), (64, 40), (7, 300)] {
+                        let p = render(i, 0.5, 3, w, h);
+                        assert_eq!(p.len(), w * h);
+                    }
+                    let p = render(i, 0.5, 3, 160, 90);
+                    assert!(p.iter().any(|c| *c != p[0]), "{name} polos");
+                }
         assert!(render(0, 0.5, 3, 0, 0).is_empty());
         // Kawah Hidup: panas dan jam benar-benar mengubah gambar.
         let k = render(0, 0.0, 3, 160, 90);

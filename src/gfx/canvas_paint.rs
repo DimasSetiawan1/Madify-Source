@@ -276,7 +276,7 @@ impl Canvas {
             GdipClosePathFigure(p);
         };
         if fill != 0 {
-            self.shape(&RECT { left: r.left, top: r.top, right: r.right, bottom: f.bottom }, fill, fill, |p| build(p));
+            self.shape(&RECT { left: r.left, top: r.top, right: r.right, bottom: f.bottom }, fill, fill, build);
         }
         if border != 0 {
             let mut path: *mut GpPath = null_mut();

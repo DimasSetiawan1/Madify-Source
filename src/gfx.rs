@@ -426,15 +426,14 @@ impl Canvas {
     }
 
     /// Titik-titik busur (derajat, 0 = kanan, kelipatan searah jarum jam di layar).
-
-    #[allow(dead_code)]
-    fn line(&self, pts: &[PointF], t: f32, argb: u32) {
+        #[allow(dead_code)]
+        fn line(&self, pts: &[PointF], t: f32, argb: u32) {
         if pts.len() < 2 {
             return;
         }
         unsafe {
             let mut pen = null_mut();
-            GdipCreatePen1(argb, t.max(0.5) as f32, UnitPixel, &mut pen);
+            GdipCreatePen1(argb, t.max(0.5), UnitPixel, &mut pen);
             GdipDrawLines(self.g, pen, pts.as_ptr(), pts.len() as i32);
             GdipDeletePen(pen);
         }
