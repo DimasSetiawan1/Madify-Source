@@ -46,7 +46,7 @@ impl App {
         let zoomed = unsafe { IsZoomed(self.hwnd).as_bool() };
         let (bw, bh) = (s(WIN_W), s(WIN_H));
         let by = (s(TAB_H) - bh) / 2;
-        let mut win_x = w - s(EDGE + GAP) - bw * 3;
+        let mut win_x = w - bw * 3;
         for (hit, glyph) in [
             (Hit::Min, 1u32),
             (Hit::Max, if zoomed || self.full() { 3 } else { 2 }),
@@ -54,13 +54,13 @@ impl App {
         ] {
             let r = rect(win_x, by, bw, bh);
             let g = self.glow(hit);
-            let bg = if hit == Hit::Close { 0xe0263c } else { k.hover };
-            let fg = if hit == Hit::Close { lerp(k.dim, 0xffffff, g) } else { lerp(k.dim, k.text, g) };
+            let bg = if hit == Hit::Close { k.danger } else { k.hover };
+            let fg = if hit == Hit::Close { lerp(k.dim, k.on_accent, g) } else { lerp(k.dim, k.text, g) };
             c.winglyph(&r, glyph, g, fg, bg, self.rs(R_WIN));
             self.hits.push((r, hit));
             win_x += bw;
         }
-        let win_left = w - s(EDGE + GAP) - bw * 3 - s(GAP);
+        let win_left = w - bw * 3 - s(GAP);
 
         // Aksi cepat (bookmark, unduhan, tab baru, menu) di kanan bilah tab, sebelum tombol jendela.
         let (abw, abh) = (s(ACTION_W), s(ACTION_W));
@@ -187,23 +187,23 @@ impl App {
         // Pil alamat tampil ringkas (gembok + domain) selama tidak diedit; kotak EDIT asli
         // (digambar Windows) menutup pil saat fokus atau pengguna mengetik.
         let editing = focused || self.typed;
-        let orad = (o.bottom - o.top) / 2;
+        let orad = self.rs(R_LG);
         self.offer_w = 0;
         if page != Page::Home {
         self.hits.push((o, Hit::Omni));
         let g = self.glow(Hit::Omni);
         let fill = lerp(k.field, k.hover, g * 0.7);
         if editing {
-            c.round(&o, orad, op(fill));
+            c.round(&o, orad, op(k.content));
             c.ring(&inset(&o, -1), orad + 1, 1, ac, ac);
         } else {
             c.round(&inset(&o, -1), orad + 1, op(lerp(k.line, ac, g * 0.6)));
             c.round(&o, orad, op(fill));
         }
         let (g2, fg) = match page {
-            Page::Web if burn => ("\u{ECAD}", 0xffa63a),
-            Page::Web if url.starts_with("https://") => ("\u{E72E}", ac),
-            Page::Web => ("\u{E7BA}", 0xffb03a),
+            Page::Web if burn => ("\u{ECAD}", k.warning),
+            Page::Web if url.starts_with("https://") => ("\u{E72E}", k.dim),
+            Page::Web => ("\u{E7BA}", k.warning),
             _ => ("\u{E721}", k.dim),
         };
         let iy = o.top + (o.bottom - o.top - s(ICON)) / 2;
@@ -231,11 +231,11 @@ impl App {
                     let hit = Hit::Ext(0, crate::services::ext::INSTALL);
                     let main = label != "Terpasang";
                     if main {
-                        c.round(&r, (r.bottom - r.top) / 2, op(ac));
+                        c.round(&r, self.rs(R_LG), op(k.accent_button));
                     } else {
-                        c.round(&r, (r.bottom - r.top) / 2, op(k.hover));
+                        c.round(&r, self.rs(R_LG), op(k.hover));
                     }
-                    c.text(tr(label), &r, &self.fonts.semi, if main { 0xffffff } else { k.text }, CENTER);
+                    c.text(tr(label), &r, &self.fonts.semi, if main { k.on_accent } else { k.text }, CENTER);
                     self.hits.push((r, hit));
                     self.offer_w = bw + s(8) + tail;
                 }
@@ -265,8 +265,8 @@ impl App {
         c.round(&m, hr, op(lerp(k.hover, k.line, g)));
         c.round(&inset(&m, 1), hr - 1, op(lerp(k.field, k.hover, g)));
         let heat = self.heat();
-        let hot = lerp(0x3cc98a, 0xffa63a, heat * 2.0);
-        let hot = if heat > 0.5 { lerp(0xffa63a, 0xff3b4e, heat * 2.0 - 1.0) } else { hot };
+        let hot = lerp(k.success, k.warning, heat * 2.0);
+        let hot = if heat > 0.5 { lerp(k.warning, k.danger, heat * 2.0 - 1.0) } else { hot };
         let d = rect(m.left + s(7), m.top + (b - s(18)) / 2, s(18), s(18));
         c.arc(&d, s(2), op(k.hover), 0.0, 360.0);
         c.arc(&d, s(2), op(hot), -90.0, (360.0 * heat).max(8.0));
@@ -305,13 +305,13 @@ impl App {
             }
         }
         if loading && page == Page::Web {
-            // garis muat yang berjalan di dasar bingkai konten
+            // garis muat 2px accent di tepi bawah toolbar
             let seg = (f.right - f.left) / 3;
             let x = f.left + ((self.spin / 360.0) * ((f.right - f.left) + seg) as f32) as i32 - seg;
             let left = x.max(f.left);
             let right = (x + seg).min(f.right);
             if right > left {
-                c.round2(&rect(left, h - s(2), right - left, s(3)), s(1), ga, gb);
+                c.fill(&rect(left, h - s(2), right - left, s(2)), k.accent);
             }
         } else if page == Page::Web && self.tabs[self.active].err.is_none() && self.set.bookmark_bar && !self.marks.is_empty() {
             // bar bookmark: tepi bawah bingkai
@@ -413,8 +413,10 @@ impl App {
         let _ = f;
         if on {
             if side {
-                // Tab vertikal: latar `content` dengan sudut kanan menyatu ke bingkai.
-                c.round(&r, self.rs(R_CHIP), op(k.content));
+                // Tab vertikal: latar tab aktif + titik accent 6px di tepi kiri.
+                c.round(&r, self.rs(R_LG), op(k.selected));
+                let dot = rect(r.left + s(2), r.top + (r.bottom - r.top - s(6)) / 2, s(6), s(6));
+                c.round(&dot, s(3), op(ac));
             } else {
                 // Tab aktif bagian dari satu bubble: tidak ada latar sendiri, hanya dicatat
                 // kotaknya supaya garis kelilingnya digambar setelah chrome.
@@ -428,8 +430,8 @@ impl App {
             let full = r.right - r.left - s(20);
             let len = ((full as f32 * left) as i32).max(s(4));
             c.round(&rect(r.left + s(10), r.bottom - s(3), full, s(2)), s(1), op(k.field));
-            c.round2(&rect(r.left + s(10), r.bottom - s(3), len, s(2)), s(1), 0xffe0_2a55, 0xffff_a63a);
-            c.round(&rect(r.left + s(8) + len, r.bottom - s(5), s(6), s(6)), s(3), 0xffff_d070);
+            c.round2(&rect(r.left + s(10), r.bottom - s(3), len, s(2)), s(1), op(k.warning), op(lerp(k.warning, k.danger, 0.35)));
+            c.round(&rect(r.left + s(8) + len, r.bottom - s(5), s(6), s(6)), s(3), op(k.warning));
         } else if on && t.loading && t.page == Page::Web {
             let track = (r.right - r.left - s(20)).max(1);
             let len = (track / 3).max(s(8));
@@ -456,7 +458,7 @@ impl App {
             if t.loading {
                 c.arc(&ir, self.rs(R_FAV), op(ac), self.spin, 260.0);
             } else if t.burn.is_some() && t.page != Page::Web {
-                c.text("\u{ECAD}", &ir, &self.fonts.icon, 0xffa63a, CENTER);
+                c.text("\u{ECAD}", &ir, &self.fonts.icon, k.warning, CENTER);
             } else if t.page == Page::Web {
                 self.badge(c, &t.url, t.label(), x, iy, s(FAV), t.icon.as_ref());
             } else {
@@ -481,16 +483,16 @@ impl App {
         let sleeping = t.page == Page::Web && t.view.as_ref().is_none_or(|v| v.suspended) && !t.creating;
         let audio = (t.audio || t.muted).then_some(t.muted);
         if close {
-            let cr = rect(right - s(21), r.top + (r.bottom - r.top - s(21)) / 2, s(21), s(21));
+            let cr = rect(right - s(24), r.top + (r.bottom - r.top - s(24)) / 2, s(24), s(24));
             if on || v > 0.0 {
                 let g = self.glow(Hit::TabClose(id));
                 if g > 0.0 {
-                    c.round(&cr, s(7), ((g * 255.0) as u32) << 24 | 0xe0263c);
+                    c.round(&cr, self.rs(R_SM), alpha(k.danger, (g * 255.0) as u8));
                 }
-                c.text("\u{E8BB}", &cr, &self.fonts.tiny, lerp(k.dim, 0xffffff, g), CENTER);
+                c.text("\u{E8BB}", &cr, &self.fonts.tiny, lerp(k.dim, k.on_accent, g), CENTER);
             }
             self.hits.push((down(cr), Hit::TabClose(id)));
-            right -= s(25);
+            right -= s(28);
         }
         if let (Some(m), true) = (audio, tw >= s(110)) {
             let ar = rect(right - s(20), r.top + (r.bottom - r.top - s(21)) / 2, s(20), s(21));
@@ -556,7 +558,7 @@ impl App {
             c.text(if t.muted { "\u{E74F}" } else { "\u{E767}" }, &ar, &self.fonts.tiny, ac, CENTER);
         }
         if t.burn.is_some() {
-            c.round(&rect(r.left + s(9), r.bottom - s(4), r.right - r.left - s(18), s(2)), s(1), 0xffe0_2a55);
+            c.round(&rect(r.left + s(9), r.bottom - s(4), r.right - r.left - s(18), s(2)), s(1), op(k.warning));
         }
         let _ = base;
     }
@@ -566,9 +568,9 @@ impl App {
         let k = self.col();
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
-        let base = if self.private { lerp(k.bar, 0x4a2a86, 0.45) } else { k.bar };
+        let base = if self.private { lerp(k.bar, k.private_accent, 0.28) } else { k.bar };
         c.fill(&rect(0, 0, buf.w, buf.h), base);
-        let (w, step, top) = (buf.w - s(16), s(37), s(46));
+        let (w, step, top) = (buf.w - s(16), s(34), s(48));
         enum Slot { Head(u8), Tab(usize) }
         let mut slots: Vec<Slot> = Vec::new();
         let mut prev = 0u8;

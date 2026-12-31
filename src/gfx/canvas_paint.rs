@@ -18,8 +18,8 @@ impl Canvas {
             f(16) << 16 | f(8) << 8 | f(0)
         };
         if hover > 0.0 {
-            let bg = if g == WinGlyph::Close { 0xe0263c } else { hover_bg };
-            self.round(r, radius, ((hover * 255.0) as u32) << 24 | mix(hover_bg, bg, hover));
+            // Warna latar hover sudah dari pemanggil (token tema); jangan dikunci di sini.
+            self.round(r, radius, ((hover * 255.0) as u32) << 24 | hover_bg);
         }
         let (cx, cy) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
         let color = solid(if g == WinGlyph::Close { mix(fg, 0xffffff, hover) } else { fg });

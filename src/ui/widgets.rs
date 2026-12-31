@@ -47,7 +47,7 @@ pub(crate) fn button(
         if g > 0.0 || down {
             let press = if down { st.s(2) } else { 0 };
             let bg = if down { k.press } else { k.hover };
-            c.round(&inset(&r, press), st.rs(R_CHIP), ((g.max(if down { 1.0 } else { 0.0 }) * 255.0) as u32) << 24 | bg);
+            c.round(&inset(&r, press), st.rs(R_MD), alpha(bg, (g.max(if down { 1.0 } else { 0.0 }) * 255.0) as u8));
         }
         hit = Some((r, h));
     }
@@ -56,11 +56,15 @@ pub(crate) fn button(
     hit
 }
 
-/// Tombol navigasi (Back, Forward, Share, Reload): ikon outline kecil tanpa latar;
-/// saat disorot hanya warnanya yang naik, tanpa kotak.
+/// Tombol navigasi (Back, Forward, Share, Reload): ikon outline dengan latar hover lembut.
 pub(crate) fn nav(st: &Style, c: &Canvas, r: RECT, glyph: &str, h: Hit, enabled: bool) {
     let k = st.k;
     let g = if enabled { st.glow(h) } else { 0.0 };
+    if g > 0.0 {
+        let down = st.pressed == Some(h);
+        let bg = if down { k.press } else { k.hover };
+        c.round(&inset(&r, if down { st.s(1) } else { 0 }), st.rs(R_MD), alpha(bg, (g * 255.0) as u8));
+    }
     let d = st.s(ICON + 4);
     let gr = rect(r.left + (r.right - r.left - st.s(ICON)) / 2, r.top + (r.bottom - r.top - st.s(ICON)) / 2, d, d);
     let fg = if enabled { lerp(k.dim, k.text, g) } else { k.faint };
@@ -74,7 +78,7 @@ pub(crate) fn action(st: &Style, c: &Canvas, r: RECT, glyph: &str, h: Hit) -> (R
     let g = st.glow(h);
     if g > 0.0 {
         let press = if st.pressed == Some(h) { st.s(2) } else { 0 };
-        c.round(&inset(&r, press), st.rs(R_CHIP), ((g * 255.0) as u32) << 24 | k.hover);
+        c.round(&inset(&r, press), st.rs(R_MD), alpha(k.hover, (g * 255.0) as u8));
     }
     let d = st.s(ICON);
     let gr = rect(r.left + (r.right - r.left - d) / 2, r.top + (r.bottom - r.top - d) / 2, d, d);
@@ -95,7 +99,7 @@ pub(crate) fn ext_pin(
     let g = st.glow(hit);
     if g > 0.0 {
         let press = if st.pressed == Some(hit) { st.s(2) } else { 0 };
-        c.round(&inset(&r, press), st.rs(R_CHIP), ((g * 255.0) as u32) << 24 | k.hover);
+        c.round(&inset(&r, press), st.rs(R_MD), alpha(k.hover, (g * 255.0) as u8));
     }
     let cy = (r.top + r.bottom) / 2;
     let d = st.s(20);
@@ -105,7 +109,7 @@ pub(crate) fn ext_pin(
         None => c.text("\u{EA86}", &r, &st.fonts.icon, if on { k.text } else { k.dim }, CENTER),
     }
     if !on {
-        c.round(&ir, st.s(5), 0x9e << 24 | (k.bar & 0xffffff));
+        c.round(&ir, st.s(5), alpha(k.bar, 0x9e));
     }
     (r, hit)
 }
@@ -115,19 +119,19 @@ pub(crate) fn pill(st: &Style, c: &Canvas, r: RECT, glyph: &str, text: &str, h: 
     let k = st.k;
     let g = st.glow(h);
     let (a, b) = st.grad;
-    let rad = (r.bottom - r.top) / 2;
+    let rad = st.rs(R_LG);
     let r = if st.pressed == Some(h) { inset(&r, st.s(1)) } else { r };
     if main {
         if g > 0.0 {
             let e = st.s(3);
-            c.round2(&inset(&r, -e), rad + e, ((g * 70.0) as u32) << 24 | a & 0xffffff, ((g * 70.0) as u32) << 24 | b & 0xffffff);
+            c.round2(&inset(&r, -e), rad + e, alpha(a, (g * 70.0) as u8), alpha(b, (g * 70.0) as u8));
         }
-        c.round2(&r, rad, a, b);
+        c.round(&r, rad, op(k.accent_button));
     } else {
         c.round(&r, rad, op(lerp(k.hover, st.accent, g * 0.35)));
         c.round(&inset(&r, 1), rad, op(lerp(lerp(k.field, k.hover, 0.5), k.hover, g)));
     }
-    let fg = if main { 0xffffff } else { k.text };
+    let fg = if main { k.on_accent } else { k.text };
     let tw = c.text_width(text, &st.fonts.semi);
     let gw = if glyph.is_empty() { 0 } else { st.s(24) };
     let x = (r.left + r.right - tw - gw) / 2;
@@ -140,14 +144,14 @@ pub(crate) fn pill(st: &Style, c: &Canvas, r: RECT, glyph: &str, text: &str, h: 
 
 pub(crate) fn toggle(st: &Style, c: &Canvas, right: i32, cy: i32, v: f32) {
     let k = st.k;
-    let r = rect(right - st.s(46), cy - st.s(13), st.s(46), st.s(26));
-    c.round(&r, st.s(13), op(lerp(k.hover, k.dim, 0.35)));
-    let (a, b) = st.grad;
+    // Toggle 36x20 (Design §6.9): aktif memakai accent_button.
+    let r = rect(right - st.s(36), cy - st.s(10), st.s(36), st.s(20));
+    c.round(&r, st.s(10), op(lerp(k.hover, k.dim, 0.35)));
     let al = ((v * 255.0) as u32) << 24;
-    c.round2(&r, st.s(13), al | a & 0xffffff, al | b & 0xffffff);
-    let x = r.left + st.s(3) + (st.s(20) as f32 * v) as i32;
-    c.round(&rect(x, r.top + st.s(4), st.s(20), st.s(20)), st.s(10), 0x33000000);
-    c.round(&rect(x, r.top + st.s(3), st.s(20), st.s(20)), st.s(10), 0xffff_ffff);
+    c.round(&r, st.s(10), al | k.accent_button & 0xffffff);
+    let x = r.left + st.s(2) + (st.s(16) as f32 * v) as i32;
+    c.round(&rect(x, r.top + st.s(2), st.s(16), st.s(16)), st.s(8), 0x33000000);
+    c.round(&rect(x, r.top + st.s(1), st.s(16), st.s(16)), st.s(8), op(k.on_accent));
 }
 
 /// Pilihan bersegmen. Mengembalikan tepi kirinya beserta area kejadian untuk tiap pilihan.
@@ -166,18 +170,17 @@ pub(crate) fn segments(
     let r = rect(right - total, cy - st.s(18), total, st.s(36));
     c.round(&r, st.s(18), op(k.page));
     let mut x = r.left + st.s(4);
-    let (a, b) = st.grad;
     let mut hits = Vec::with_capacity(labels.len());
     for (i, l) in labels.iter().enumerate() {
         let h = Hit::Set(key, i as u8);
         let p = rect(x, r.top + st.s(4), ws[i], st.s(28));
         let g = st.glow(h);
         if i == sel {
-            c.round2(&p, st.rs(R_ROW), a, b);
+            c.round(&p, st.rs(R_MD), op(k.accent_button));
         } else if g > 0.0 {
-            c.round(&p, st.rs(R_ROW), ((g * 255.0) as u32) << 24 | k.hover);
+            c.round(&p, st.rs(R_MD), alpha(k.hover, (g * 255.0) as u8));
         }
-        c.text(tr(l), &p, &st.fonts.semi, if i == sel { 0xffffff } else { lerp(k.dim, k.text, g) }, CENTER);
+        c.text(tr(l), &p, &st.fonts.semi, if i == sel { k.on_accent } else { lerp(k.dim, k.text, g) }, CENTER);
         hits.push((p, h));
         x += ws[i];
     }
@@ -193,7 +196,7 @@ pub(crate) fn card(st: &Style, c: &Canvas, r: &RECT, g: f32) {
 pub(crate) fn chip(st: &Style, c: &Canvas, x: i32, cy: i32, d: i32, glyph: &str) {
     let (a, b) = st.grad;
     let r = rect(x, cy - d / 2, d, d);
-    c.round2(&r, d / 3, 0x38 << 24 | a & 0xffffff, 0x38 << 24 | b & 0xffffff);
+    c.round2(&r, d / 3, alpha(a, 0x38), alpha(b, 0x38));
     c.text(glyph, &r, &st.fonts.icon, st.accent, CENTER);
 }
 
@@ -217,18 +220,18 @@ pub(crate) fn badge(st: &Style, c: &Canvas, url: &str, title: &str, x: i32, y: i
     let (_, a, b, _) = THEMES[sum % THEMES.len()];
     c.round2(&r, d / 3, op(a), op(lerp(a, b, 0.6)));
     let ch: String = title.chars().find(|c| c.is_alphanumeric()).unwrap_or('?').to_uppercase().collect();
-    c.text(&ch, &r, if d > st.s(24) { &st.fonts.bold } else { &st.fonts.small }, 0xffffff, CENTER);
+    c.text(&ch, &r, if d > st.s(24) { &st.fonts.bold } else { &st.fonts.small }, st.k.on_accent, CENTER);
 }
 
 pub(crate) fn hero(st: &Style, c: &Canvas, r: RECT, title: &str, sub: &str, glyph: &str) {
     let (ga, gb) = st.grad;
-    c.round2(&r, st.s(22), ga, gb);
-    c.round(&rect(r.right - st.s(150), r.top, st.s(104), st.s(104)), st.s(52), 0x1cffffff);
-    c.round(&rect(r.right - st.s(96), r.top + st.s(22), st.s(70), st.s(70)), st.s(35), 0x26ffffff);
-    c.text(glyph, &rect(r.right - st.s(96), r.top + st.s(22), st.s(70), st.s(70)), &st.fonts.big, 0xffffff, CENTER);
+    c.round2(&r, st.rs(R_XL), ga, gb);
+    c.round(&rect(r.right - st.s(150), r.top, st.s(104), st.s(104)), st.s(52), alpha(st.k.text, 0x1c));
+    c.round(&rect(r.right - st.s(96), r.top + st.s(22), st.s(70), st.s(70)), st.s(35), alpha(st.k.text, 0x26));
+    c.text(glyph, &rect(r.right - st.s(96), r.top + st.s(22), st.s(70), st.s(70)), &st.fonts.big, st.k.on_accent, CENTER);
     let w = r.right - r.left - st.s(190);
-    c.text(title, &rect(r.left + st.s(26), r.top + st.s(18), w, st.s(40)), &st.fonts.head, 0xffffff, LEFT);
-    c.text(sub, &rect(r.left + st.s(26), r.top + st.s(58), w, st.s(24)), &st.fonts.bold, 0xffffff, LEFT);
+    c.text(title, &rect(r.left + st.s(26), r.top + st.s(18), w, st.s(40)), &st.fonts.head, st.k.on_accent, LEFT);
+    c.text(sub, &rect(r.left + st.s(26), r.top + st.s(58), w, st.s(24)), &st.fonts.bold, st.k.on_accent, LEFT);
 }
 
 pub(crate) fn empty(st: &Style, c: &Canvas, r: RECT, glyph: &str, text: &str) {
@@ -253,7 +256,7 @@ pub(crate) fn accent_row(st: &Style, c: &Canvas, r: RECT, sel: usize) -> Vec<(RE
         let p = inset(&d, s(2) - (g * s(2) as f32) as i32);
         c.round2(&p, (p.right - p.left) / 2, op(a.1), op(a.2));
         if sel == i {
-            c.text("\u{E73E}", &d, &st.fonts.icon, 0xffffff, CENTER);
+            c.text("\u{E73E}", &d, &st.fonts.icon, st.k.on_accent, CENTER);
         }
         hits.push((d, hit));
     }
