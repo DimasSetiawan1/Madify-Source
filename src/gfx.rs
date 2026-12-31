@@ -11,6 +11,10 @@
 #[cfg(any(not(windows), test))]
 pub mod soft_raster;
 
+/// Font bitmap 5x7 untuk backend non-Windows (belum ada rasterisasi TrueType).
+#[cfg(any(not(windows), test))]
+pub mod soft_font;
+
 #[cfg(windows)]
 #[path = "gfx/win32.rs"]
 mod backend;

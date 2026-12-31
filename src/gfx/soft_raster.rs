@@ -472,6 +472,84 @@ impl Bitmap {
             }
         }
     }
+
+    /// Simpan buffer sebagai PNG RGB (tanpa kanal alfa).
+    ///
+    /// Ditulis tangan tanpa dependency: deflate dipakai dalam mode "stored"
+    /// (tanpa kompresi), jadi berkasnya besar tetapi sah dan bisa dibuka di mana
+    /// pun. Tujuannya untuk memeriksa hasil render backend non-Windows.
+    pub fn save_png(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let mut raw = Vec::with_capacity((self.w as usize * 3 + 1) * self.h as usize);
+        for y in 0..self.h {
+            raw.push(0); // filter: none
+            for x in 0..self.w {
+                let v = self.px[(y * self.w + x) as usize];
+                raw.push((v >> 16) as u8);
+                raw.push((v >> 8) as u8);
+                raw.push(v as u8);
+            }
+        }
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&(self.w as u32).to_be_bytes());
+        ihdr.extend_from_slice(&(self.h as u32).to_be_bytes());
+        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit, truecolor RGB
+        chunk(&mut png, b"IHDR", &ihdr);
+
+        // zlib: header + blok stored + adler32.
+        // Blok terakhir wajib bertanda BFINAL=1 (0x01); selain itu stream tidak
+        // pernah berakhir dan pembaca PNG melaporkan "truncated stream".
+        let mut z = vec![0x78, 0x01];
+        let parts: Vec<&[u8]> = raw.chunks(65535).collect();
+        let total = parts.len().max(1);
+        for (i, part) in parts.iter().enumerate() {
+            let last = i + 1 == total;
+            z.push(if last { 0x01 } else { 0x00 });
+            z.extend_from_slice(&(part.len() as u16).to_le_bytes());
+            z.extend_from_slice(&(!(part.len() as u16)).to_le_bytes());
+            z.extend_from_slice(part);
+        }
+        z.extend_from_slice(&adler32(&raw).to_be_bytes());
+        chunk(&mut png, b"IDAT", &z);
+        chunk(&mut png, b"IEND", &[]);
+        std::fs::write(path, png)
+    }
+}
+
+/// Tulis satu chunk PNG: panjang, jenis, data, lalu CRC.
+fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let mut crc = Crc(!0u32);
+    crc.update(kind);
+    crc.update(data);
+    out.extend_from_slice(&(!crc.0).to_be_bytes());
+}
+
+/// CRC-32 (polinom PNG) untuk chunk.
+struct Crc(u32);
+
+impl Crc {
+    fn update(&mut self, data: &[u8]) {
+        for byte in data {
+            self.0 ^= *byte as u32;
+            for _ in 0..8 {
+                let mask = (self.0 & 1).wrapping_neg();
+                self.0 = (self.0 >> 1) ^ (0xedb8_8320 & mask);
+            }
+        }
+    }
+}
+
+/// Adler-32 untuk header zlib.
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in data {
+        a = (a + *byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
 }
 
 /// Cakupan piksel `(x, y)` oleh kotak bersudut bulat `r`.
@@ -687,5 +765,74 @@ mod tests {
         // Baris paling atas (cy = 0.5) berada 4.5 px dari pusat radius 5 -> inset ~2.8 px.
         let top = corner_inset(0.5, 0.0, 20.0, 5.0);
         assert!(top > 2.0 && top < 4.0, "inset baris teratas wajar, dapat {top}");
+    }
+
+    #[test]
+    fn crc32_cocok_untuk_data_dikenal() {
+        // Nilai acuan CRC-32 dari standar: "123456789" -> 0xCBF43926.
+        let mut crc = Crc(!0u32);
+        crc.update(b"123456789");
+        assert_eq!(!crc.0, 0xcbf4_3926);
+    }
+
+    #[test]
+    fn adler32_cocok_untuk_data_dikenal() {
+        // Nilai acuan Adler-32: "Wikipedia" -> 0x11E60398.
+        assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
+    }
+
+    /// Render satu layar tiruan Madify dan simpan sebagai PNG.
+    ///
+    /// Ini bukan test tampilan penuh, melainkan bukti bahwa backend lunak bisa
+    /// menghasilkan berkas gambar yang sah: latar, kartu bersudut bulat, aksen,
+    /// tombol, dan teks bitmap.
+    #[test]
+    fn render_layar_tiruan_ke_png() {
+        use crate::gfx::soft_font;
+        let (w, h) = (520, 300);
+        let mut b = Bitmap::new(w, h);
+        // Token gelap Design.md
+        let (frame, panel, raised, text, dim, accent, accent_btn) =
+            (0x1a1a1a, 0x171717, 0x262626, 0xe5e5e5, 0xaaaaaa, 0x0099f6, 0x13608e);
+
+        b.clear(frame);
+        // Panel konten
+        b.fill_rounded(&rect(12, 12, w - 24, h - 24), 12, Ink::solid(0xff00_0000 | panel));
+        // Bilah tab
+        b.fill_rounded(&rect(28, 28, 150, 32), 10, Ink::solid(0xff00_0000 | 0x313031));
+        b.fill_rounded(&rect(34, 58, 6, 6), 3, Ink::solid(0xff00_0000 | accent));
+        // Kotak alamat
+        b.fill_rounded(&rect(28, 76, w - 56, 32), 10, Ink::solid(0xff00_0000 | 0x2b2b2b));
+        b.ring(&rect(28, 76, w - 56, 32), 10, 1, Ink::solid(0xff00_0000 | 0x3b3b3b));
+        // Kartu
+        b.fill_rounded(&rect(28, 124, w - 56, 76), 12, Ink::solid(0xff00_0000 | raised));
+        b.ring(&rect(28, 124, w - 56, 76), 12, 1, Ink::solid(0xff00_0000 | 0x3b3b3b));
+        // Aksen garis progres
+        b.fill_rect(&rect(28, 214, (w - 56) / 2, 2), accent);
+        // Tombol utama + sekunder
+        b.fill_rounded(&rect(28, 228, 108, 32), 10, Ink::solid(0xff00_0000 | accent_btn));
+        b.fill_rounded(&rect(146, 228, 108, 32), 10, Ink::solid(0xff00_0000 | 0x2b2b2b));
+        // Teks
+        soft_font::draw_text(&mut b, "Madify", 44, 34, 2, text | 0xff00_0000, true);
+        soft_font::draw_text(&mut b, "example.com", 44, 84, 2, text | 0xff00_0000, false);
+        soft_font::draw_text(&mut b, "Judul kartu", 44, 136, 2, text | 0xff00_0000, true);
+        soft_font::draw_text(&mut b, "Keterangan kecil", 44, 160, 1, dim | 0xff00_0000, false);
+        soft_font::draw_text(&mut b, "Simpan", 54, 238, 2, 0xffff_ffff, false);
+        soft_font::draw_text(&mut b, "Batal", 178, 238, 2, text | 0xff00_0000, false);
+        // Lingkaran status
+        b.arc(&rect(470, 240, 28, 28), 3, accent | 0xff00_0000, 0.0, 300.0);
+
+        // Pastikan benar-benar ada yang tergambar.
+        let unik: std::collections::HashSet<u32> = b.px.iter().copied().collect();
+        assert!(unik.len() > 10, "harus banyak warna berbeda, dapat {}", unik.len());
+
+        let dir = std::env::var_os("TMPDIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let path = dir.join("madify-soft-preview.png");
+        b.save_png(&path).expect("gagal menulis PNG");
+        let meta = std::fs::metadata(&path).expect("berkas PNG harus ada");
+        assert!(meta.len() > 1000, "PNG terlalu kecil: {}", meta.len());
+        println!("PRATINJAU={}", path.display());
     }
 }

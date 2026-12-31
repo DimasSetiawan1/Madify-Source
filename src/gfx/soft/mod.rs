@@ -5,9 +5,11 @@
 //! `Surface`, bukan handle GDI. `Surface` menyimpan bitmap di `Box`, jadi
 //! alamatnya tetap sah walau `Surface` dipindah; `Canvas` hanya meminjamnya.
 //!
-//! Teks masih berupa blok penanda (belum ada glyph sungguhan), karena
-//! menggambar huruf butuh rasterisasi font. Lihat catatan di `Canvas::text`.
+//! Teks digambar memakai font bitmap 5x7 (`gfx/soft_font.rs`), bukan GDI+. Belum
+//! ada rasterisasi TrueType, jadi bentuk hurufnya kasar; tujuannya supaya teks
+//! terbaca dan tata letak bisa diverifikasi tanpa Windows.
 
+use crate::gfx::soft_font;
 use crate::gfx::soft_raster::{Bitmap, Ink};
 use crate::plat::{height, width, Rect};
 
@@ -129,12 +131,6 @@ impl Font {
 
     pub fn px(&self) -> i32 {
         self.px
-    }
-
-    /// Lebar rata-rata satu karakter. Tanpa font sungguhan, dipakai pendekatan
-    /// lebar tetap yang cukup untuk mengukur tata letak.
-    fn advance(&self) -> f32 {
-        (self.px as f32) * if self.bold { 0.56 } else { 0.53 }
     }
 }
 
@@ -275,51 +271,38 @@ impl Canvas {
         self.bm().arc(r, t, argb, start, sweep);
     }
 
-    /// Gambar teks.
+    /// Gambar teks memakai font bitmap 5x7.
     ///
-    /// Belum ada rasterisasi glyph: sementara ini yang digambar adalah blok
-    /// penanda per karakter dengan lebar sesuai metrik font. Artinya tata letak
-    /// dan ukuran bisa diverifikasi, tetapi hurufnya belum terbaca.
+    /// Belum ada rasterisasi TrueType: huruf digambar dari tabel bitmap, diskalakan
+    /// supaya tingginya mendekati `font.px`. Tujuannya agar teks terbaca dan tata
+    /// letak bisa diverifikasi di Linux tanpa GDI.
     pub fn text(&self, s: &str, r: &Rect, font: &Font, rgb: u32, align: DrawTextFormat) {
-        let len = s.chars().count() as f32;
-        if len <= 0.0 {
+        if s.is_empty() {
             return;
         }
-        let adv = font.advance();
-        let total = adv * len;
-        let start = match align {
-            CENTER => r.left as f32 + (width(r) as f32 - total) / 2.0,
-            RIGHT => r.right as f32 - total,
-            _ => r.left as f32,
+        let scale = soft_font::scale_for(font.px);
+        let tw = soft_font::width_of(s, scale);
+        let th = soft_font::CELL_H * scale;
+        let x = match align {
+            CENTER => r.left + (width(r) - tw) / 2,
+            RIGHT => r.right - tw,
+            _ => r.left,
         };
-        let th = font.px as f32 * 0.62;
-        let top = r.top as f32 + (height(r) as f32 - th) / 2.0;
-        let argb = rgb | 0xff00_0000;
-        let mut x = start;
-        for ch in s.chars() {
-            if !ch.is_whitespace() {
-                let b = Rect {
-                    left: (x + adv * 0.12) as i32,
-                    top: top as i32,
-                    right: (x + adv * 0.88) as i32,
-                    bottom: (top + th) as i32,
-                };
-                self.bm().fill_rounded(&b, 1, Ink::solid(argb));
-            }
-            x += adv;
-        }
+        let y = r.top + (height(r) - th) / 2;
+        soft_font::draw_text(self.bm(), s, x, y, scale, rgb | 0xff00_0000, font.bold);
     }
 
-    /// Lebar teks menurut metrik font.
+    /// Lebar teks menurut font bitmap.
     pub fn text_width(&self, s: &str, font: &Font) -> i32 {
-        (font.advance() * s.chars().count() as f32).ceil() as i32
+        soft_font::width_of(s, soft_font::scale_for(font.px))
     }
 
     /// Teks yang dibungkus ke beberapa baris.
     pub fn para(&self, s: &str, r: &Rect, font: &Font, rgb: u32) {
-        let lh = font.px + font.px / 3;
+        let scale = soft_font::scale_for(font.px);
+        let lh = soft_font::CELL_H * scale + 2 * scale;
         let mut y = r.top;
-        for line in wrap(s, width(r), font.advance()) {
+        for line in wrap(s, width(r), soft_font::CELL_W * scale) {
             if y + lh > r.bottom {
                 break;
             }
@@ -331,8 +314,9 @@ impl Canvas {
 
     /// Tinggi teks setelah dibungkus selebar `w`.
     pub fn para_height(&self, s: &str, w: i32, font: &Font) -> i32 {
-        let lh = font.px + font.px / 3;
-        lh * wrap(s, w, font.advance()).len() as i32
+        let scale = soft_font::scale_for(font.px);
+        let lh = soft_font::CELL_H * scale + 2 * scale;
+        lh * wrap(s, w, soft_font::CELL_W * scale).len() as i32
     }
 
     /// Gambar penuh di dalam `r` (dipakai untuk wallpaper beranda).
@@ -557,8 +541,8 @@ fn seam_path(r: &Rect, rad: i32, gate_y: i32, w: i32, gap: i32, h: i32) -> Vec<(
 }
 
 /// Pecah teks menjadi baris yang muat selebar `w`.
-fn wrap(s: &str, w: i32, adv: f32) -> Vec<String> {
-    let per_line = ((w as f32 / adv).floor().max(1.0)) as usize;
+fn wrap(s: &str, w: i32, adv: i32) -> Vec<String> {
+    let per_line = (w / adv.max(1)).max(1) as usize;
     let mut out = Vec::new();
     let mut line = String::new();
     let mut n = 0;
