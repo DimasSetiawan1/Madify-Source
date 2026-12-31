@@ -5,6 +5,12 @@
 //! Setiap backend wajib mengekspor setidaknya: `Canvas`, `Surface`, `Font`,
 //! `TextGp`, `Image`, `alpha`, `rect`, `hit`, dan `startup()`.
 
+/// Rasterizer perangkat lunak: murni Rust, tanpa GDI. Dipakai backend non-Windows.
+/// Di Windows modul ini hanya dikompilasi saat test, supaya build rilis tetap
+/// bersih dari kode yang belum terpakai.
+#[cfg(any(not(windows), test))]
+pub mod soft_raster;
+
 #[cfg(windows)]
 #[path = "gfx/win32.rs"]
 mod backend;
