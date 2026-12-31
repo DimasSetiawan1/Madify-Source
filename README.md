@@ -41,14 +41,15 @@ One repository, two build targets. Pick the OS with a flag; the output lands in 
 ```bash
 ./build.sh            # target = the OS you are on
 ./build.sh windows    # Madify.exe + Madify-Setup.exe into dist/
-./build.sh linux      # madify (ELF) into dist/
+./build.sh linux      # madify-linux (ELF) into dist/
 ./build.sh linux -t   # run the tests first, then build
 ```
 
-Cross-building needs the rustup target plus its native toolchain:
+Cross-building needs the rustup target:
 
 ```bash
-rustup target add x86_64-unknown-linux-gnu   # then a GNU linker (gcc)
+rustup target add x86_64-unknown-linux-musl   # from Windows: no GNU linker needed (uses rust-lld)
+rustup target add x86_64-unknown-linux-gnu    # from Linux: needs the GNU toolchain
 rustup target add x86_64-pc-windows-msvc
 ```
 
@@ -56,11 +57,13 @@ The Windows-only crates (`windows`, `webview2-com`) are gated behind
 `[target.'cfg(windows)'.dependencies]`, so a non-Windows target never pulls them in.
 `build.rs` plants the `.exe` icon only when `CARGO_CFG_TARGET_OS` is `windows`.
 
-**Current state:** `./build.sh windows` builds and tests green. For Linux,
-`cargo check --target x86_64-unknown-linux-gnu --all-targets` now passes with
-0 errors and 0 warnings. This is compile parity, not a runnable GUI: the Linux
-window layer and WebKitGTK engine are not implemented yet. Producing an ELF also
-needs a GNU linker/native Linux toolchain on the build host.
+**Current state:** `./build.sh windows` builds and tests green. `./build.sh linux`
+from Windows produces a static ELF (`dist/madify-linux`) using the musl target and
+`rust-lld`; it runs but exits with a clear message because the Linux window layer is
+not implemented yet. `cargo check --target x86_64-unknown-linux-gnu --all-targets`
+passes with 0 errors and 0 warnings. This is compile parity, not a runnable GUI: the
+Linux window layer and WebKitGTK engine are not implemented yet (needs new crates,
+pending approval).
 
 ## Project layout
 

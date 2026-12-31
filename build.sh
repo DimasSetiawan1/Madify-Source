@@ -32,9 +32,25 @@ for arg in "$@"; do
 done
 
 # Triple per target. Nama file hasil juga beda: .exe vs tanpa ekstensi.
+# Linux dari Windows memakai musl, bukan GNU: musl membawa libc sendiri di dalam
+# `rustlib/.../self-contained` dan bisa di-link oleh rust-lld bawaan rustup, jadi
+# ELF tetap bisa dibuat tanpa memasang linker GNU. Hasilnya statis, bisa langsung
+# dijalankan di distro Linux mana pun.
+#
+# Nama hasil Linux sengaja `madify-linux`, bukan `madify`: di MSYS/git-bash, `cp`
+# menambahkan akhiran `.exe` saat membuka nama tanpa ekstensi, lalu mencocokkannya
+# tanpa peduli huruf besar/kecil. Akibatnya `cp ... dist/madify` menimpa
+# `dist/Madify.exe` dan artefak Windows hilang. Nama yang tidak bertabrakan
+# menghindari jebakan itu seluruhnya.
 case "$TARGET" in
     windows) TRIPLE=x86_64-pc-windows-msvc; ARTIFACT=madify.exe; OUT=Madify.exe ;;
-    linux)   TRIPLE=x86_64-unknown-linux-gnu; ARTIFACT=madify;   OUT=madify ;;
+    linux)
+        if [ "$HOST" = windows ]; then
+            TRIPLE=x86_64-unknown-linux-musl
+        else
+            TRIPLE=x86_64-unknown-linux-gnu
+        fi
+        ARTIFACT=madify; OUT=madify-linux ;;
 esac
 
 # Build native tidak perlu --target; sekaligus menghindari folder target terpisah.
@@ -61,6 +77,9 @@ fi
 REMAPPED="--remap-path-prefix=$CARGO_HOME_DIR=cargo --remap-path-prefix=$HERE=madify"
 if [ "$TARGET" = windows ]; then
     export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=/NODEFAULTLIB:libucrt.lib -C link-arg=/DEFAULTLIB:ucrt.lib $REMAPPED"
+elif [ "$TARGET" = linux ] && [ "$HOST" = windows ]; then
+    # rust-lld ada di dalam toolchain rustup, jadi tidak butuh `cc` di PATH.
+    export RUSTFLAGS="-C linker=rust-lld -C target-feature=+crt-static $REMAPPED"
 else
     export RUSTFLAGS="$REMAPPED"
 fi
@@ -86,6 +105,13 @@ if [ ! -f "$SRC" ]; then
 fi
 cp -f "$SRC" "dist/$OUT"
 chmod +x "dist/$OUT" 2>/dev/null || true
+
+# Pastikan salinan benar-benar ada dan utuh. Tanpa pemeriksaan ini, kegagalan
+# salin di filesystem yang tidak peka huruf besar/kecil bisa lolos diam-diam.
+if [ ! -f "dist/$OUT" ] || [ "$(wc -c < "dist/$OUT")" -ne "$(wc -c < "$SRC")" ]; then
+    echo "Gagal menyalin hasil build ke dist/$OUT" >&2
+    exit 1
+fi
 
 # Installer hanya ada untuk Windows, dan ia menanam dist/Madify.exe, jadi dibangun terakhir.
 if [ "$TARGET" = windows ]; then
