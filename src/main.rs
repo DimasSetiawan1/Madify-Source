@@ -10,6 +10,7 @@ mod gfx_tokens {
     pub use crate::ui::tokens::*;
 }
 mod gfx;
+mod plat;
 mod lang;
 mod ipc;
 

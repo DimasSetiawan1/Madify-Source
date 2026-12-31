@@ -1,6 +1,8 @@
 //! Semua yang terlihat: toolbar, home page, pengaturan, daftar, menu, dan dialog.
 //! Tidak ada widget bawaan Windows di sini kecuali kotak ketik alamat.
 use crate::app::*;
+// Helper geometri dari lapisan platform. Diekspor ke submodul lewat glob `crate::ui::*`.
+use crate::plat::{height, width};
 
 mod menu;
 mod menu_paint;
@@ -132,7 +134,7 @@ pub(super) const fn op(c: u32) -> u32 {
 // ---- token desain (warna, radius, jarak) ada di ui/tokens.rs; submodul memakainya lewat super::* ----
 
 pub(super) fn inset(r: &RECT, d: i32) -> RECT {
-    RECT { left: r.left + d, top: r.top + d, right: r.right - d, bottom: r.bottom - d }
+    crate::plat::inset(r, d)
 }
 
 impl App {

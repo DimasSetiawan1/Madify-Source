@@ -18,6 +18,11 @@ pub(crate) use std::rc::Rc;
 pub(crate) use std::time::{Duration, Instant};
 pub(crate) use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Controller, ICoreWebView2DownloadOperation};
 pub(crate) use windows::core::{w, HSTRING};
+// Geometri berasal dari lapisan platform, bukan dari crate `windows`. Di Windows
+// `plat::Rect` adalah alias tipe asli Win32, jadi ini nol perubahan perilaku;
+// di OS lain tipe yang sama didefinisikan sendiri di `src/plat.rs`.
+// Impor eksplisit di bawah menang atas glob-import dari crate `windows`.
+pub(crate) use crate::plat::{Point as POINT, Rect as RECT};
 pub(crate) use windows::Win32::Foundation::*;
 pub(crate) use windows::Win32::Graphics::Gdi::*;
 pub(crate) use windows::Win32::System::SystemInformation::GetLocalTime;

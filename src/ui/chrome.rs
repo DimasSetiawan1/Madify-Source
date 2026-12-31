@@ -415,7 +415,7 @@ impl App {
             if side {
                 // Tab vertikal: latar tab aktif + titik accent 6px di tepi kiri.
                 c.round(&r, self.rs(R_LG), op(k.selected));
-                let dot = rect(r.left + s(2), r.top + (r.bottom - r.top - s(6)) / 2, s(6), s(6));
+                let dot = rect(r.left + s(2), r.top + (height(&r) - s(6)) / 2, s(6), s(6));
                 c.round(&dot, s(3), op(ac));
             } else {
                 // Tab aktif bagian dari satu bubble: tidak ada latar sendiri, hanya dicatat
@@ -427,13 +427,13 @@ impl App {
             // sumbu Tab Bara: memendek sampai tab hangus
             let total = (self.set.burn_min * 60).max(1) as f32;
             let left = (end.saturating_duration_since(Instant::now()).as_secs_f32() / total).clamp(0.0, 1.0);
-            let full = r.right - r.left - s(20);
+            let full = width(&r) - s(20);
             let len = ((full as f32 * left) as i32).max(s(4));
             c.round(&rect(r.left + s(10), r.bottom - s(3), full, s(2)), s(1), op(k.field));
             c.round2(&rect(r.left + s(10), r.bottom - s(3), len, s(2)), s(1), op(k.warning), op(lerp(k.warning, k.danger, 0.35)));
             c.round(&rect(r.left + s(8) + len, r.bottom - s(5), s(6), s(6)), s(3), op(k.warning));
         } else if on && t.loading && t.page == Page::Web {
-            let track = (r.right - r.left - s(20)).max(1);
+            let track = (width(&r) - s(20)).max(1);
             let len = (track / 3).max(s(8));
             let phase = (self.spin / 360.0 * (track + len) as f32) as i32;
             let x = r.left + s(10) + phase - len;
@@ -453,7 +453,7 @@ impl App {
         let mut x = r.left + s(11);
         let mut right = r.right - s(6);
         if tw >= s(40) {
-            let iy = r.top + (r.bottom - r.top - s(FAV)) / 2;
+            let iy = r.top + (height(&r) - s(FAV)) / 2;
             let ir = rect(x, iy, s(FAV), s(FAV));
             if t.loading {
                 c.arc(&ir, self.rs(R_FAV), op(ac), self.spin, 260.0);
@@ -531,7 +531,7 @@ impl App {
         }
         self.hits.push((r, Hit::Tab(id)));
         let d = s(FAV);
-        let ir = rect(r.left + (r.right - r.left - d) / 2, r.top + (r.bottom - r.top - d) / 2, d, d);
+        let ir = rect(r.left + (width(&r) - d) / 2, r.top + (height(&r) - d) / 2, d, d);
         if t.loading {
             c.arc(&ir, self.rs(R_FAV), op(ac), self.spin, 260.0);
         } else if t.page == Page::Web {

@@ -1,6 +1,7 @@
 //! Modul bersama yang dipakai aplikasi utama dan installer.
 
 pub mod gfx;
+pub mod plat;
 mod gfx_tokens {
     pub use crate::ui::tokens::*;
 }
