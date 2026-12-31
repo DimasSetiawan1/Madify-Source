@@ -243,6 +243,12 @@ impl Font {
         }
         f
     }
+
+    /// Pegangan font GDI (`HFONT`) sebagai bilangan, dipakai `WM_SETFONT`.
+    /// Bentuknya sama dengan versi non-Windows supaya pemanggil tidak perlu `cfg`.
+    pub fn handle(&self) -> usize {
+        self.0 .0 as usize
+    }
 }
 
 impl Drop for Font {

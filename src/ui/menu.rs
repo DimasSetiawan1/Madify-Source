@@ -318,7 +318,7 @@ impl App {
         };
         let (title, url) = (mk(self.s(50)), mk(self.s(120)));
         for e in [title, url] {
-            unsafe { SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1))); }
+            unsafe { SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.handle())), Some(LPARAM(1))); }
         }
         self.show_pop(
             Pop {
@@ -352,7 +352,7 @@ impl App {
         };
         let hs = HSTRING::from(name);
         unsafe {
-            let _ = SendMessageW(edit, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1)));
+            let _ = SendMessageW(edit, WM_SETFONT, Some(WPARAM(self.fonts.ui.handle())), Some(LPARAM(1)));
             let _ = SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(hs.as_ptr() as isize)));
             let _ = SendMessageW(edit, 0x00B1, Some(WPARAM(0)), Some(LPARAM(-1)));
         }

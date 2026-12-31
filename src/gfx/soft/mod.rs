@@ -25,8 +25,8 @@ pub fn alpha(rgb: u32, a: u8) -> u32 {
 
 /// Di GDI, `COLORREF` menukar urutan kanal. Di sini warna sudah ARGB/RGB biasa,
 /// jadi fungsi ini hanya meneruskan nilainya supaya pemanggil tidak perlu `cfg`.
-pub fn cr(rgb: u32) -> u32 {
-    rgb
+pub fn cr(rgb: u32) -> crate::plat::win::COLORREF {
+    crate::plat::win::COLORREF(rgb)
 }
 
 /// Tidak ada inisialisasi global yang dibutuhkan (GDI+ butuh ini, kita tidak).
@@ -131,6 +131,12 @@ impl Font {
 
     pub fn px(&self) -> i32 {
         self.px
+    }
+
+    /// Pegangan font. Di OS ini tidak ada font GDI, jadi nol.
+    /// Bentuknya sama dengan Windows (`HFONT`), dipakai `WM_SETFONT`.
+    pub fn handle(&self) -> usize {
+        0
     }
 }
 

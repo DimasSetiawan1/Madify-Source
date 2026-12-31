@@ -23,10 +23,15 @@ impl State {
         std::thread::spawn(move || {
             if let Some(m) = f() {
                 let _ = tx.send(m);
+                // Kabari jendela supaya hasilnya dibaca. Tanpa lapisan jendela di OS
+                // ini tidak ada yang perlu dikabari.
+                #[cfg(windows)]
                 let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                     Some(windows::Win32::Foundation::HWND(hwnd as _)), crate::app::WM_UPDATE,
                     windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0),
                 ) };
+                #[cfg(not(windows))]
+                let _ = hwnd;
             }
         });
     }

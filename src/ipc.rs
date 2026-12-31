@@ -9,15 +9,20 @@
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::core::{w, HSTRING, PCWSTR};
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, LPARAM};
+#[cfg(windows)]
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::store;
 
 /// Harus sama dengan `app::ipc::COPY_IPC`.
 const COPY_IPC: usize = 0x4d41445a;
+#[cfg(windows)]
 const CLASS: PCWSTR = w!("MadifyJendela");
 const DEFAULT_WAIT: Duration = Duration::from_secs(15);
 
@@ -27,6 +32,7 @@ fn tmp(name: &str) -> PathBuf {
 
 /// Tag mutex jendela: harus sama dengan yang dibuat `main`, supaya CLI menemukan
 /// jendela dengan folder data yang sama tanpa menebak path proses.
+#[cfg(windows)]
 fn tag(dir: &std::path::Path) -> HSTRING {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -35,6 +41,7 @@ fn tag(dir: &std::path::Path) -> HSTRING {
     HSTRING::from(format!("Madify-{:016x}", h.finish()))
 }
 
+#[cfg(windows)]
 fn find(dir: &std::path::Path) -> Option<HWND> {
     let tag = tag(dir);
     let mut after: Option<HWND> = None;
@@ -54,6 +61,7 @@ fn find(dir: &std::path::Path) -> Option<HWND> {
 }
 
 /// Kirim perintah, tunggu balasan. `Err` berisi kode keluar yang disarankan.
+#[cfg(windows)]
 fn send(payload: &Value, wait: Duration) -> Result<Value, (i32, String)> {
     let dir = store::data_dir();
     let Some(hwnd) = find(&dir) else {
@@ -77,6 +85,13 @@ fn send(payload: &Value, wait: Duration) -> Result<Value, (i32, String)> {
         std::thread::sleep(Duration::from_millis(20));
     }
     Err((3, format!("timeout: jendela tidak membalas dalam {}s (jalankan madify dengan --ipc)", wait.as_secs())))
+}
+
+/// Di luar Windows belum ada jendela yang bisa dikirimi perintah, jadi CLI
+/// melaporkan hal yang sama seperti saat Madify tidak berjalan.
+#[cfg(not(windows))]
+fn send(_payload: &Value, _wait: Duration) -> Result<Value, (i32, String)> {
+    Err((2, "no-window: kendali CLI baru tersedia di Windows".into()))
 }
 
 /// Satu perintah dari argumen CLI. `None` bila argumen tidak memakai `--cli`.

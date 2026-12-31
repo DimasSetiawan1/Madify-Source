@@ -2,7 +2,6 @@
 use crate::google::{http_max, sha256};
 use crate::lang::{tr, trf};
 use serde_json::Value;
-use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 pub const STORE: &str = "https://chromewebstore.google.com/category/extensions";
@@ -280,6 +279,40 @@ pub fn install(dir: &Path, id: &str, raw: &[u8]) -> Result<Info, String> {
     unpack(dir, id, key, zip)
 }
 
+/// Bongkar `zip` ke folder `tujuan`. Benar bila program pembongkar berhasil.
+///
+/// Di Windows dipakai `tar.exe` bawaan sistem (membaca ZIP, menolak nama berkas
+/// yang keluar dari folder tujuan). Di OS lain `unzip`/`bsdtar` dari PATH dipakai
+/// dengan urutan yang sama: keduanya juga menolak path yang keluar folder.
+#[cfg(windows)]
+fn buka_zip(zip: &Path, tujuan: &Path) -> std::io::Result<bool> {
+    use std::os::windows::process::CommandExt;
+    let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32\\tar.exe");
+    // 0x0800_0000 = CREATE_NO_WINDOW: jangan sampai jendela hitam berkedip.
+    let run = std::process::Command::new(tar).arg("-xf").arg(zip).arg("-C").arg(tujuan).creation_flags(0x0800_0000).output()?;
+    Ok(run.status.success())
+}
+
+#[cfg(not(windows))]
+fn buka_zip(zip: &Path, tujuan: &Path) -> std::io::Result<bool> {
+    let percobaan: [&[&str]; 2] = [&["-o", "-q"], &["-xf"]];
+    for (program, awal) in [("unzip", 0usize), ("bsdtar", 1usize)] {
+        let mut c = std::process::Command::new(program);
+        c.args(percobaan[awal]).arg(zip);
+        if awal == 0 {
+            c.arg("-d").arg(tujuan);
+        } else {
+            c.arg("-C").arg(tujuan);
+        }
+        match c.output() {
+            Ok(run) if run.status.success() => return Ok(true),
+            Ok(_) => continue,                  // program ada tapi gagal membongkar
+            Err(_) => continue,                 // program tidak terpasang, coba yang berikutnya
+        }
+    }
+    Ok(false)
+}
+
 fn unpack(dir: &Path, id: &str, key: &[u8], zip: &[u8]) -> Result<Info, String> {
     let e = |e: std::io::Error| e.to_string();
     let new = dir.join("ekstensi").join(format!("{id}.baru"));
@@ -291,10 +324,9 @@ fn unpack(dir: &Path, id: &str, key: &[u8], zip: &[u8]) -> Result<Info, String> 
         let file = new.join("paket.zip");
         std::fs::write(&file, zip).map_err(e)?;
         // tar bawaan Windows membaca ZIP dan menolak nama berkas yang keluar dari folder tujuan.
-        let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32\\tar.exe");
-        let run = std::process::Command::new(tar).arg("-xf").arg(&file).arg("-C").arg(&new).creation_flags(0x0800_0000).output().map_err(e)?;
+        let berhasil = buka_zip(&file, &new).map_err(e)?;
         std::fs::remove_file(&file).map_err(e)?;
-        if !run.status.success() {
+        if !berhasil {
             return Err(tr("Paket ekstensinya rusak.").to_string());
         }
         // Folder tanda tangan toko tidak diterima mesin untuk ekstensi yang dimuat dari folder.

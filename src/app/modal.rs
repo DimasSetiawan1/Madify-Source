@@ -1,6 +1,7 @@
 use super::*;
 
 /// Tanggal menurut bahasa yang dipilih. `short` memakai pola ringkas.
+#[cfg(windows)]
 pub(crate) fn date(t: &SYSTEMTIME, short: bool) -> String {
     use windows::Win32::Globalization::{GetDateFormatEx, DATE_LONGDATE, ENUM_DATE_FORMATS_FLAGS};
     let mut b = [0u16; 128];
@@ -13,6 +14,19 @@ pub(crate) fn date(t: &SYSTEMTIME, short: bool) -> String {
         }
     };
     String::from_utf16_lossy(&b[..(n - 1).max(0) as usize])
+}
+
+/// Versi non-Windows: tanggal dirakit sendiri dari komponen `SYSTEMTIME`
+/// (tidak ada `GetDateFormatEx` di luar Windows).
+#[cfg(not(windows))]
+pub(crate) fn date(t: &SYSTEMTIME, short: bool) -> String {
+    const BULAN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+    let b = BULAN[((t.wMonth.max(1) as usize) - 1).min(11)];
+    if short {
+        format!("{} {}", t.wDay, b)
+    } else {
+        format!("{} {} {}", t.wDay, b, t.wYear)
+    }
 }
 
 /// Teks sebuah kontrol jendela.

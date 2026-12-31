@@ -16,20 +16,34 @@ pub(crate) use std::collections::{HashMap, VecDeque};
 pub(crate) use std::path::PathBuf;
 pub(crate) use std::rc::Rc;
 pub(crate) use std::time::{Duration, Instant};
-pub(crate) use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Controller, ICoreWebView2DownloadOperation};
-pub(crate) use windows::core::{w, HSTRING};
+// Tipe mesin web: di Windows alias asli WebView2, di OS lain placeholder dari `engine`.
+pub(crate) use crate::engine::{Controller as ICoreWebView2Controller, DownloadOp as ICoreWebView2DownloadOperation};
 // Geometri berasal dari lapisan platform, bukan dari crate `windows`. Di Windows
 // `plat::Rect` adalah alias tipe asli Win32, jadi ini nol perubahan perilaku;
 // di OS lain tipe yang sama didefinisikan sendiri di `src/plat.rs`.
 // Impor eksplisit di bawah menang atas glob-import dari crate `windows`.
 pub(crate) use crate::plat::{Point as POINT, Rect as RECT};
+#[cfg(windows)]
+pub(crate) use windows::core::{w, HSTRING};
+#[cfg(windows)]
 pub(crate) use windows::Win32::Foundation::*;
+#[cfg(windows)]
 pub(crate) use windows::Win32::Graphics::Gdi::*;
+#[cfg(windows)]
 pub(crate) use windows::Win32::System::SystemInformation::GetLocalTime;
+#[cfg(windows)]
 pub(crate) use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+#[cfg(windows)]
 pub(crate) use windows::Win32::UI::Controls::SetWindowTheme;
+#[cfg(windows)]
 pub(crate) use windows::Win32::UI::Input::KeyboardAndMouse::*;
+#[cfg(windows)]
 pub(crate) use windows::Win32::UI::WindowsAndMessaging::*;
+// Di OS lain: pengganti tipe, konstanta, dan fungsi jendela Win32 dari `plat::win`.
+#[cfg(not(windows))]
+pub(crate) use crate::plat::win::*;
+#[cfg(not(windows))]
+pub(crate) use crate::w;
 
 use crate::services::{dl, ext, intro};
 use crate::ui;
@@ -75,7 +89,7 @@ pub enum ExtEv {
     /// Pengguna setuju memasang ekstensi yang sudah disiapkan.
     Install(String),
     /// Mesin selesai memuatnya, atau menolaknya.
-    Added(String, windows::core::Result<bool>),
+    Added(String, crate::plat::Result<bool>),
     Remove(String),
     Gone(String),
     Open(String),
@@ -91,8 +105,8 @@ pub enum ExtEv {
 }
 
 pub enum Ev {
-    EnvReady(windows::core::Result<Env>),
-    ViewReady(u64, windows::core::Result<ICoreWebView2Controller>),
+    EnvReady(crate::plat::Result<Env>),
+    ViewReady(u64, crate::plat::Result<ICoreWebView2Controller>),
     EngineDied,
     Title(u64, String),
     Source(u64, String, bool),

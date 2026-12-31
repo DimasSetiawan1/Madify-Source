@@ -1,16 +1,23 @@
 //! Hubungan dengan Windows dan browser lain: browser default, dan bookmark yang bisa diimpor.
 use crate::store::Bookmark;
 use std::path::{Path, PathBuf};
-use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
-use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
-use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const PROG: &str = "MadifyHTML";
 const CLIENT: &str = "Software\\Clients\\StartMenuInternet\\Madify";
 
+#[cfg(windows)]
+use windows::core::{w, HSTRING, PCWSTR};
+#[cfg(windows)]
+use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+#[cfg(windows)]
+use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
+#[cfg(windows)]
+use windows::Win32::UI::Shell::*;
+#[cfg(windows)]
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
 /// Madify sudah menjadi browser default untuk alamat https.
+#[cfg(windows)]
 pub fn is_default() -> bool {
     unsafe {
         let Ok(r) = CoCreateInstance::<_, IApplicationAssociationRegistration>(&ApplicationAssociationRegistration, None, CLSCTX_INPROC_SERVER) else {
@@ -23,8 +30,19 @@ pub fn is_default() -> bool {
     }
 }
 
+/// Linux/OS lain: tebak dari `xdg-mime`, benar bila handler default memuat "madify".
+#[cfg(not(windows))]
+pub fn is_default() -> bool {
+    let out = std::process::Command::new("xdg-mime").args(["query", "default", "x-scheme-handler/https"]).output();
+    match out {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_lowercase().contains("madify"),
+        _ => false,
+    }
+}
+
 /// Daftarkan Madify sebagai browser, khusus pengguna ini. Uninstaller menghapus kunci yang sama.
-fn register(exe: &Path) -> windows::core::Result<()> {
+#[cfg(windows)]
+fn register(exe: &Path) -> crate::plat::Result<()> {
     let exe = exe.display();
     let (icon, open) = (format!("\"{exe}\",0"), format!("\"{exe}\" \"%1\""));
     let prog = format!("Software\\Classes\\{PROG}");
@@ -55,13 +73,24 @@ fn register(exe: &Path) -> windows::core::Result<()> {
 }
 
 /// Windows hanya mengizinkan pengguna sendiri yang memilih, jadi halaman pengaturannya dibuka.
-pub fn ask_default() -> windows::core::Result<()> {
+#[cfg(windows)]
+pub fn ask_default() -> crate::plat::Result<()> {
     register(&std::env::current_exe()?)?;
     unsafe { ShellExecuteW(None, w!("open"), w!("ms-settings:defaultapps?registeredAppUser=Madify"), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
     Ok(())
 }
 
+/// Linux/OS lain: setel lewat `xdg-settings`; gagal bila perintahnya tidak ada atau menolak.
+#[cfg(not(windows))]
+pub fn ask_default() -> crate::plat::Result<()> {
+    match std::process::Command::new("xdg-settings").args(["set", "default-web-browser", "madify.desktop"]).status() {
+        Ok(st) if st.success() => Ok(()),
+        _ => Err(crate::plat::Error("Browser default belum bisa diatur di sistem ini.".into())),
+    }
+}
+
 /// Berkas bookmark dari browser Chromium di komputer ini: nama browser dan profilnya.
+#[cfg(windows)]
 pub fn sources() -> Vec<(String, PathBuf)> {
     let env = |n: &str| PathBuf::from(std::env::var_os(n).unwrap_or_default());
     let (local, roam) = (env("LOCALAPPDATA"), env("APPDATA"));
@@ -73,6 +102,33 @@ pub fn sources() -> Vec<(String, PathBuf)> {
         ("Vivaldi", local.join("Vivaldi\\User Data")),
         ("Chromium", local.join("Chromium\\User Data")),
         ("Opera", roam.join("Opera Software\\Opera Stable")),
+    ] {
+        let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        dirs.push(root);
+        dirs.sort();
+        let found: Vec<PathBuf> = dirs.into_iter().map(|d| d.join("Bookmarks")).filter(|f| f.is_file()).collect();
+        for f in &found {
+            let profile = f.parent().and_then(|p| p.file_name()).unwrap_or_default().to_string_lossy();
+            out.push((if found.len() > 1 { format!("{name} ({profile})") } else { name.into() }, f.clone()));
+        }
+    }
+    out
+}
+
+/// Linux/OS lain: Chromium/Chrome/Edge/Brave/Vivaldi/Opera menyimpan bookmark di bawah
+/// `$HOME/.config/<vendor>/<browser>`; profil bisa berada di subfolder atau langsung root.
+#[cfg(not(windows))]
+pub fn sources() -> Vec<(String, PathBuf)> {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let cfg = home.join(".config");
+    let mut out = vec![];
+    for (name, root) in [
+        ("Chrome", cfg.join("google-chrome")),
+        ("Chromium", cfg.join("chromium")),
+        ("Edge", cfg.join("microsoft-edge")),
+        ("Brave", cfg.join("BraveSoftware").join("Brave-Browser")),
+        ("Vivaldi", cfg.join("vivaldi")),
+        ("Opera", cfg.join("opera").join("Opera Stable")),
     ] {
         let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path()).collect();
         dirs.push(root);

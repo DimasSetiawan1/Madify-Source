@@ -56,19 +56,20 @@ The Windows-only crates (`windows`, `webview2-com`) are gated behind
 `[target.'cfg(windows)'.dependencies]`, so a non-Windows target never pulls them in.
 `build.rs` plants the `.exe` icon only when `CARGO_CFG_TARGET_OS` is `windows`.
 
-**Current state:** `./build.sh windows` builds and tests green. `./build.sh linux`
-compiles the manifest and every module except the drawing backend: all remaining
-errors are in `src/gfx.rs` and `src/gfx/canvas_paint.rs`, which talk to GDI+ directly.
-A Linux backend (tiny-skia/softbuffer behind the same `Canvas` API) is not written yet.
+**Current state:** `./build.sh windows` builds and tests green. For Linux,
+`cargo check --target x86_64-unknown-linux-gnu --all-targets` now passes with
+0 errors and 0 warnings. This is compile parity, not a runnable GUI: the Linux
+window layer and WebKitGTK engine are not implemented yet. Producing an ELF also
+needs a GNU linker/native Linux toolchain on the build host.
 
 ## Project layout
 
 | Path | What it is |
 | --- | --- |
 | `src/` | The browser: window, tabs, UI drawing, settings, home page, extensions |
-| `src/engine.rs` | WebView2 integration (the Chromium web engine) |
-| `src/crx.rs`, `src/ext.rs` | Chrome Web Store extensions (CRX3 download and management) |
-| `src/google.rs` | Optional Google sign-in (OAuth) |
+| `src/engine/` | Web engine dispatcher; WebView2 backend on Windows, placeholder elsewhere |
+| `src/services/` | Extensions (CRX3), Google sign-in, downloads, clipboard, shell integration |
+| `src/plat/` | Platform-neutral geometry/types and the non-Windows Win32 compatibility layer |
 | `setup/` | The installer and uninstaller (one self-drawn exe) |
 | `assets/` | Icon, logo, and `lang.txt` (the four-language string table) |
 | `store/` | Microsoft Store packaging |

@@ -3,6 +3,8 @@ use crate::ui::*;
 use crate::app::*;
 use crate::crx::{self, Info};
 use crate::engine::POP_ID;
+// Sudut membulat jendela kecil hanya ada di Windows 11; di OS lain tidak dipakai.
+#[cfg(windows)]
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 
 pub(crate) fn yes() -> bool {

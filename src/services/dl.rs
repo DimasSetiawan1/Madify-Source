@@ -2,6 +2,7 @@
 //! dari byte yang benar-benar diterima, bukan perkiraan.
 use crate::ui::*;
 use crate::app::*;
+#[cfg(windows)]
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -190,9 +191,17 @@ impl App {
         let Some(d) = self.dls.items.get_mut(i) else { return };
         match (what, &d.op) {
             (0 | 3, _) if !d.path.exists() => self.modals.push(Modal::Msg(tr("Berkasnya sudah tidak ada di folder unduhan.").into())),
-            (0, _) => unsafe {
-                windows::Win32::UI::Shell::ShellExecuteW(Some(self.hwnd), w!("open"), &HSTRING::from(d.path.as_path()), None, None, SW_SHOWNORMAL);
-            },
+            (0, _) => {
+                // Di Windows: buka berkas dengan program bawaannya. Di OS lain: xdg-open.
+                #[cfg(windows)]
+                unsafe {
+                    windows::Win32::UI::Shell::ShellExecuteW(Some(self.hwnd), w!("open"), &HSTRING::from(d.path.as_path()), None, None, SW_SHOWNORMAL);
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = std::process::Command::new("xdg-open").arg(&d.path).spawn();
+                }
+            }
             (1, Some(op)) => {
                 let _ = unsafe { if d.state == State::Run { op.Pause() } else { op.Resume() } };
                 d.marks.clear();
@@ -201,8 +210,18 @@ impl App {
                 let _ = unsafe { op.Cancel() };
             }
             (3, _) => {
-                use std::os::windows::process::CommandExt;
-                let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", d.path.display())).spawn();
+                // Di Windows: buka Explorer dengan berkas terpilih. Di OS lain: buka folder induknya.
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", d.path.display())).spawn();
+                }
+                #[cfg(not(windows))]
+                {
+                    if let Some(folder) = d.path.parent() {
+                        let _ = std::process::Command::new("xdg-open").arg(folder).spawn();
+                    }
+                }
             }
             // Berkas yang ditahan pemeriksaan keamanan diputuskan di panel bawaan mesin.
             (5, _) => {

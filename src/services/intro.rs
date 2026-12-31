@@ -63,11 +63,23 @@ impl App {
         self.login = Some(Login { rx, stop: stop.clone() });
         let hwnd = self.hwnd.0 as isize;
         std::thread::spawn(move || {
-            let r = google::login(&cfg, &stop, |url| unsafe {
-                windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL);
+            let r = google::login(&cfg, &stop, |url| {
+                // Login dibuka di browser bawaan pengguna, bukan di jendela Madify.
+                #[cfg(windows)]
+                unsafe {
+                    windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL);
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+                }
             });
             let _ = tx.send(r);
+            // Kabari jendela bahwa login selesai; tanpa lapisan jendela tidak ada yang dikabari.
+            #[cfg(windows)]
             let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_LOGIN, WPARAM(0), LPARAM(0)) };
+            #[cfg(not(windows))]
+            let _ = hwnd;
         });
     }
 

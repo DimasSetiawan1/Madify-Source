@@ -121,13 +121,13 @@ impl App {
         }
     }
 
-    pub(crate) fn view_failed(&mut self, i: usize, e: &windows::core::Error) {
+    pub(crate) fn view_failed(&mut self, i: usize, e: &crate::plat::Error) {
         self.tabs[i].creating = false;
         self.tabs[i].loading = false;
         self.modals.push(Modal::Msg(format!("{}\n\n{e}", tr("Halaman tidak bisa dibuka."))));
     }
 
-    pub(crate) fn env_failed(&mut self, e: &windows::core::Error) {
+    pub(crate) fn env_failed(&mut self, e: &crate::plat::Error) {
         self.env_creating = false;
         for t in &mut self.tabs {
             t.creating = false;
@@ -193,7 +193,7 @@ impl App {
         }
     }
 
-    pub(crate) fn view_ready(&mut self, id: u64, r: windows::core::Result<ICoreWebView2Controller>) {
+    pub(crate) fn view_ready(&mut self, id: u64, r: crate::plat::Result<ICoreWebView2Controller>) {
         let i = self.index(id);
         let ctl = match r {
             Ok(c) if id == engine::POP_ID => return self.ext_view(c),
@@ -357,7 +357,7 @@ impl App {
         self.can_accept_completion()
     }
 
-    pub(crate) fn on_env_ready(&mut self, r: windows::core::Result<Env>) {
+    pub(crate) fn on_env_ready(&mut self, r: crate::plat::Result<Env>) {
         match r {
             Ok(env) => {
                 self.env_creating = false;
@@ -372,7 +372,7 @@ impl App {
         }
     }
 
-    pub(crate) fn on_view_ready(&mut self, id: u64, r: windows::core::Result<ICoreWebView2Controller>) -> bool {
+    pub(crate) fn on_view_ready(&mut self, id: u64, r: crate::plat::Result<ICoreWebView2Controller>) -> bool {
         self.view_ready(id, r);
         true
     }

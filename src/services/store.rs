@@ -119,6 +119,7 @@ pub struct Session {
 pub struct Place(pub i32, pub i32, pub i32, pub i32, pub bool);
 
 /// Nama keluarga paket bila Madify dipasang dari Microsoft Store (MSIX), selain itu None.
+#[cfg(windows)]
 pub fn package() -> Option<String> {
     let (mut b, mut n) = ([0u16; 128], 128u32);
     let r = unsafe {
@@ -127,22 +128,46 @@ pub fn package() -> Option<String> {
     (r.0 == 0 && n > 1).then(|| String::from_utf16_lossy(&b[..n as usize - 1]))
 }
 
+/// Di luar Windows tidak ada paket MSIX, jadi tidak pernah ada nama paket.
+#[cfg(not(windows))]
+pub fn package() -> Option<String> {
+    None
+}
+
 pub fn data_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("MADIFY_DATA") {
         return d.into();
     }
-    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into()));
-    // Paket Store: LocalState tidak dialihkan Windows, jadi Madify dan WebView2 melihat berkas yang sama.
-    if let Some(p) = package() {
-        return local.join("Packages").join(p).join("LocalState");
-    }
-    // Mode portabel: folder "data" di samping madify.exe.
-    if let Some(d) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("data"))) {
-        if d.is_dir() {
-            return d;
+    #[cfg(windows)]
+    {
+        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into()));
+        // Urutan ini sengaja sama dengan versi Windows sebelumnya: paket Store
+        // lebih dahulu, lalu mode portabel, baru folder default.
+        if let Some(p) = package() {
+            return local.join("Packages").join(p).join("LocalState");
         }
+        if let Some(d) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("data"))) {
+            if d.is_dir() {
+                return d;
+            }
+        }
+        local.join("Madify")
     }
-    local.join("Madify")
+    #[cfg(not(windows))]
+    {
+        // Mode portabel: folder "data" di samping binary.
+        if let Some(d) = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("data"))) {
+            if d.is_dir() {
+                return d;
+            }
+        }
+        // Linux: ikuti XDG Base Directory, dengan cadangan $HOME/.local/share.
+        if let Some(x) = std::env::var_os("XDG_DATA_HOME") {
+            return PathBuf::from(x).join("madify");
+        }
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into()));
+        home.join(".local").join("share").join("madify")
+    }
 }
 
 pub fn load<T: DeserializeOwned>(dir: &Path, name: &str) -> Option<T> {

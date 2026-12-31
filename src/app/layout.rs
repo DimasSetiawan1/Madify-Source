@@ -134,7 +134,7 @@ impl App {
 
     pub(crate) fn set_edit_font(&self) {
         unsafe {
-            SendMessageW(self.edit, WM_SETFONT, Some(WPARAM(self.fonts.bold.0 .0 as usize)), Some(LPARAM(1)));
+            SendMessageW(self.edit, WM_SETFONT, Some(WPARAM(self.fonts.bold.handle())), Some(LPARAM(1)));
         }
     }
 
