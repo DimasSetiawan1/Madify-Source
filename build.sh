@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Bangun Madify untuk Windows atau Linux dari satu perintah.
+#
+#   ./build.sh                 # target = OS tempat kamu menjalankannya
+#   ./build.sh windows         # build Windows (Madify.exe ke dist/)
+#   ./build.sh linux           # build Linux (madify ke dist/)
+#   ./build.sh linux -t        # jalankan test dulu, baru build
+#
+# Cross-build butuh target rustup terpasang, misalnya:
+#   rustup target add x86_64-unknown-linux-gnu
+#   rustup target add x86_64-pc-windows-msvc
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+# OS tempat skrip ini jalan, dipakai sebagai target bawaan.
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) HOST=windows ;;
+    Linux*) HOST=linux ;;
+    *) echo "OS tidak dikenal: $(uname -s)" >&2; exit 1 ;;
+esac
+
+TARGET=$HOST
+TEST=0
+for arg in "$@"; do
+    case "$arg" in
+        windows|linux) TARGET=$arg ;;
+        -t|--test)     TEST=1 ;;
+        -h|--help)     sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "argumen tidak dikenal: $arg" >&2; exit 1 ;;
+    esac
+done
+
+# Triple per target. Nama file hasil juga beda: .exe vs tanpa ekstensi.
+case "$TARGET" in
+    windows) TRIPLE=x86_64-pc-windows-msvc; ARTIFACT=madify.exe; OUT=Madify.exe ;;
+    linux)   TRIPLE=x86_64-unknown-linux-gnu; ARTIFACT=madify;   OUT=madify ;;
+esac
+
+# Build native tidak perlu --target; sekaligus menghindari folder target terpisah.
+EXTRA=()
+if [ "$TARGET" != "$HOST" ]; then
+    if ! rustup target list --installed | grep -qx "$TRIPLE"; then
+        echo "Target $TRIPLE belum terpasang. Jalankan: rustup target add $TRIPLE" >&2
+        exit 1
+    fi
+    EXTRA=(--target "$TRIPLE")
+fi
+BUILD_ARGS=(--release -p madify "${EXTRA[@]}")
+SETUP_ARGS=(--release -p madify-setup "${EXTRA[@]}")
+
+# Nama folder lokal jangan sampai bocor ke biner rilis. crt-static hanya relevan
+# untuk Windows: Windows bersih belum punya vcruntime140.dll, sedangkan ucrt sudah ada.
+# Di git-bash/MSYS, `pwd` memberi path gaya Unix yang tidak dimengerti rustc native,
+# jadi pakai `pwd -W` (path Windows) bila tersedia.
+HERE=$(pwd -W 2>/dev/null || pwd)
+CARGO_HOME_DIR=${CARGO_HOME:-$HOME/.cargo}
+if command -v cygpath >/dev/null 2>&1; then
+    CARGO_HOME_DIR=$(cygpath -m "$CARGO_HOME_DIR" 2>/dev/null || echo "$CARGO_HOME_DIR")
+fi
+REMAPPED="--remap-path-prefix=$CARGO_HOME_DIR=cargo --remap-path-prefix=$HERE=madify"
+if [ "$TARGET" = windows ]; then
+    export RUSTFLAGS="-C target-feature=+crt-static -C link-arg=/NODEFAULTLIB:libucrt.lib -C link-arg=/DEFAULTLIB:ucrt.lib $REMAPPED"
+else
+    export RUSTFLAGS="$REMAPPED"
+fi
+
+mkdir -p dist
+if [ "$TEST" -eq 1 ]; then
+    echo "== test ($TARGET) =="
+    cargo test "${BUILD_ARGS[@]}"
+fi
+
+echo "== build ($TARGET) =="
+cargo build "${BUILD_ARGS[@]}"
+
+# Cari biner hasil build: ada di target/<triple>/release atau target/release.
+if [ "$TARGET" = "$HOST" ]; then
+    SRC="target/release/$ARTIFACT"
+else
+    SRC="target/$TRIPLE/release/$ARTIFACT"
+fi
+if [ ! -f "$SRC" ]; then
+    echo "Hasil build tidak ditemukan: $SRC" >&2
+    exit 1
+fi
+cp -f "$SRC" "dist/$OUT"
+chmod +x "dist/$OUT" 2>/dev/null || true
+
+# Installer hanya ada untuk Windows, dan ia menanam dist/Madify.exe, jadi dibangun terakhir.
+if [ "$TARGET" = windows ]; then
+    echo "== installer =="
+    cargo build "${SETUP_ARGS[@]}"
+    if [ "$TARGET" = "$HOST" ]; then
+        cp -f target/release/madify-setup.exe dist/Madify-Setup.exe
+    else
+        cp -f "target/$TRIPLE/release/madify-setup.exe" dist/Madify-Setup.exe
+    fi
+fi
+
+echo "== hasil =="
+ls -l dist/ | sed 's/^/  /'

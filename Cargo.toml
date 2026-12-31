@@ -11,6 +11,9 @@ members = ["setup"]
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Hanya untuk Windows: WebView2 dan Win32. Target lain tidak menarik crate ini sama sekali.
+[target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
     "Wdk_System_SystemServices",

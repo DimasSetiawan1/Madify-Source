@@ -29,6 +29,38 @@ This runs the tests and writes `Madify.exe` and `Madify-Setup.exe` to `dist\`. D
 cargo build --release -p madify
 ```
 
+### Choosing the target OS
+
+One repository, two build targets. Pick the OS with a flag; the output lands in `dist\`.
+
+```powershell
+.\build.ps1                 # native Windows build (default)
+.\build.ps1 -Target linux   # runs ./build.sh linux inside WSL
+```
+
+```bash
+./build.sh            # target = the OS you are on
+./build.sh windows    # Madify.exe + Madify-Setup.exe into dist/
+./build.sh linux      # madify (ELF) into dist/
+./build.sh linux -t   # run the tests first, then build
+```
+
+Cross-building needs the rustup target plus its native toolchain:
+
+```bash
+rustup target add x86_64-unknown-linux-gnu   # then a GNU linker (gcc)
+rustup target add x86_64-pc-windows-msvc
+```
+
+The Windows-only crates (`windows`, `webview2-com`) are gated behind
+`[target.'cfg(windows)'.dependencies]`, so a non-Windows target never pulls them in.
+`build.rs` plants the `.exe` icon only when `CARGO_CFG_TARGET_OS` is `windows`.
+
+**Current state:** `./build.sh windows` builds and tests green. `./build.sh linux`
+compiles the manifest and every module except the drawing backend: all remaining
+errors are in `src/gfx.rs` and `src/gfx/canvas_paint.rs`, which talk to GDI+ directly.
+A Linux backend (tiny-skia/softbuffer behind the same `Canvas` API) is not written yet.
+
 ## Project layout
 
 | Path | What it is |
@@ -41,6 +73,7 @@ cargo build --release -p madify
 | `assets/` | Icon, logo, and `lang.txt` (the four-language string table) |
 | `store/` | Microsoft Store packaging |
 | `build.ps1` | Builds the browser and the installer into `dist\` |
+| `build.sh` | Builds either target (`windows`/`linux`) into `dist/` |
 
 Interface strings are keyed in Indonesian in the code and translated in `assets/lang.txt` as `id|en|es|zh`. The tests check that every key is present in all four languages.
 
