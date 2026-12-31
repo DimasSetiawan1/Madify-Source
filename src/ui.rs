@@ -14,9 +14,9 @@ pub mod tokens;
 /// Token desain (warna, radius, jarak) ada di `ui/tokens.rs`, tersedia lewat `super::*`.
 
 /// Warna aksen polos (satu warna) untuk teks dan ikon aktif.
-pub fn accent_of(dark: bool, theme: usize) -> u32 {
-    let a = THEMES[theme.min(THEMES.len() - 1)];
-    lerp(a.1, a.2, if dark { 0.7 } else { 0.15 })
+/// Mengikuti token `accent` di `ui/tokens.rs` (biru di mode normal, ungu di mode privat).
+pub fn accent_of(dark: bool, _theme: usize) -> u32 {
+    if dark { tokens::DARK.accent } else { tokens::LIGHT.accent }
 }
 
 /// Tema: nama, dua ujung gradasi, dan warna khas untuk bar, kartu, serta latar.
@@ -147,7 +147,7 @@ impl App {
     }
     /// Warna aksen polos untuk teks dan ikon.
     pub(super) fn ac(&self) -> u32 {
-        self.accent
+        if self.private { self.col().private_accent } else { self.accent }
     }
     pub(super) fn glow(&self, h: Hit) -> f32 {
         self.anim.get(&h).copied().unwrap_or(0.0)
@@ -257,7 +257,7 @@ impl App {
 
     /// Warna bingkai jendela (bilah tab dan pinggir di luar bingkai konten).
     pub(super) fn frame_col(&self, k: Colors) -> u32 {
-        if self.private { lerp(k.bar, k.private, 0.7) } else { k.bar }
+        if self.private { lerp(k.bar, k.private_accent, 0.28) } else { k.bar }
     }
 
     /// Kotak bingkai konten di dalam jendela selebar `w` dan setinggi `h`: di bawah bilah tab

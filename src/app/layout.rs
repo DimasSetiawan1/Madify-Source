@@ -14,12 +14,32 @@ pub(crate) struct Colors {
     pub(crate) line: u32,
     pub(crate) press: u32,
     pub(crate) faint: u32,
-    pub(crate) private: u32,
+    /// Teks tersier: label grup, waktu, placeholder.
+    pub(crate) tertiary: u32,
     /// Garis keliling bubble (tab aktif + panel).
     pub(crate) border: u32,
+    /// Permukaan terangkat: kartu, popup, menu.
+    pub(crate) raised: u32,
+    /// Sorot di atas permukaan terangkat.
+    pub(crate) hover_raised: u32,
+    /// Tab aktif.
+    pub(crate) selected: u32,
+    /// Garis tepi kartu, popup, input.
+    pub(crate) line_strong: u32,
+    /// Aksen biru untuk aksi dan status aktif.
+    pub(crate) accent: u32,
+    /// Tombol utama, teks putih di atasnya.
+    pub(crate) accent_button: u32,
+    pub(crate) success: u32,
+    pub(crate) warning: u32,
+    pub(crate) danger: u32,
+    /// Aksen mode Privat.
+    pub(crate) private_accent: u32,
+    /// Teks di atas warna aksen penuh.
+    pub(crate) on_accent: u32,
 }
 
-/// Warna antarmuka untuk satu mode. Semua nilai berasal dari token di `ui_tokens.rs`,
+/// Warna antarmuka untuk satu mode. Semua nilai berasal dari token di `ui/tokens.rs`,
 /// sehingga warna aksen (dari tema) tetap dipakai untuk sorotan dan pilihan.
 pub(crate) fn colors(_theme: usize, dark: bool) -> Colors {
     let p = if dark { crate::gfx_tokens::DARK } else { crate::gfx_tokens::LIGHT };
@@ -34,8 +54,19 @@ pub(crate) fn colors(_theme: usize, dark: bool) -> Colors {
         line: p.line,
         press: p.press,
         faint: p.faint,
-        private: p.private,
+        tertiary: p.tertiary,
         border: p.border,
+        raised: p.raised,
+        hover_raised: p.hover_raised,
+        selected: p.selected,
+        line_strong: p.line_strong,
+        accent: p.accent,
+        accent_button: p.accent_button,
+        success: p.success,
+        warning: p.warning,
+        danger: p.danger,
+        private_accent: p.private_accent,
+        on_accent: p.on_accent,
     }
 }
 /// Tinggi kartu pemberitahuan di bawah toolbar.
@@ -49,9 +80,12 @@ impl Fonts {
         // Tab aktif digambar dengan GDI+ supaya latar dan teksnya ikut bentuk lengkung.
         let semibold = w!("Segoe UI Semibold");
         let bold = TextGp::exists(semibold);
+        // Segoe UI Variable Text ada di Windows 11; di Windows 10 jatuh ke Segoe UI.
+        let variable = w!("Segoe UI Variable Text");
+        let has_variable = TextGp::exists(variable);
         Self {
-            ui: Font::new(s(13), 400, false),
-            semi: Font::new(s(13), 400, false),
+            ui: Font::new(s(14), 400, false),
+            semi: Font::new(s(14), 400, false),
             title: Font::new(s(18), 400, false),
             hello: Font::new(s(42), 300, false),
             big: Font::new(s(30), 400, true),
@@ -60,7 +94,7 @@ impl Fonts {
             icon: Font::new(s(14), 400, true),
             tiny: Font::new(s(10), 400, true),
             head: Font::new(s(26), 350, false),
-            tab: TextGp::new(if bold { semibold } else { w!("Segoe UI") }, s(13) as f32, !bold),
+            tab: TextGp::new(if has_variable { variable } else if bold { semibold } else { w!("Segoe UI") }, s(14) as f32, !bold),
         }
     }
 }

@@ -18,6 +18,12 @@ pub fn hit(r: &RECT, x: i32, y: i32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 
+/// Warna `0xRRGGBB` dengan opasitas `a` menjadi `0xAARRGGBB` (dipakai untuk lapisan
+/// transparan di atas token tema).
+pub fn alpha(rgb: u32, a: u8) -> u32 {
+    (a as u32) << 24 | (rgb & 0x00ff_ffff)
+}
+
 /// 0xRRGGBB menjadi COLORREF (0xBBGGRR).
 pub fn cr(rgb: u32) -> COLORREF {
     COLORREF((rgb & 0xff) << 16 | rgb & 0xff00 | rgb >> 16 & 0xff)
