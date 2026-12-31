@@ -76,7 +76,7 @@ impl App {
                         cmd("\u{E713}", "Pengaturan", "", Cmd::Settings),
                         cmd("\u{E7E8}", "Keluar", "", Cmd::Quit),
                     ];
-                    self.open_menu(v, 324, 1, Some(Hit::Menu));
+                    self.open_menu(v, 320, 1, Some(Hit::Menu));
                 }
                 Modal::Meter => {
                     let n = self.sleepable();
@@ -282,7 +282,7 @@ impl App {
             let at = (i - first) as i32;
             let (r, h) = match it.look {
                 Look::Row if it.text.is_empty() => (rect(s(6), y, w - s(12), s(11)), s(11)),
-                Look::Row => (rect(s(6), y, w - s(12), s(38)), s(38)),
+                Look::Row => (rect(s(6), y, w - s(12), s(32)), s(32)),
                 Look::Banner => (rect(s(6), y, w - s(12), s(66)), s(74)),
                 Look::Tile => {
                     let cw = (w - s(12) - (n - 1) * s(6)) / n;
@@ -301,7 +301,7 @@ impl App {
 
     /// Dialog tambah bookmark manual: dua kotak EDIT asli di atas jendela menu.
     pub(in super::super) fn open_add_mark(&mut self) {
-        let (w, h) = (self.s(430), self.s(226));
+        let (w, h) = (self.s(420), self.s(226));
         let mut r = RECT::default();
         let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
         let p = POINT { x: (r.left + r.right - w) / 2, y: (r.top + r.bottom - h) / 2 };
@@ -337,7 +337,7 @@ impl App {
     /// Dialog ganti nama grup tab.
     pub(in super::super) fn open_rename(&mut self, group: u8) {
         let Some(name) = self.groups.get(group as usize - 1).map(|g| g.name.clone()) else { return };
-        let (w, h) = (self.s(430), self.s(156));
+        let (w, h) = (self.s(420), self.s(156));
         let mut r = RECT::default();
         let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
         let p = POINT { x: (r.left + r.right - w) / 2, y: (r.top + r.bottom - h) / 2 };
@@ -372,7 +372,7 @@ impl App {
 
     pub(crate) fn open_ask(&mut self, text: String, ok: &'static str, ev: Option<Ev>, cancel: bool) {
         let text = tr(&text).to_string();
-        let w = self.s(430);
+        let w = self.s(420);
         let body = unsafe {
             let dc = GetDC(Some(self.hwnd));
             let h = Canvas::new(dc).para_height(&text, w - self.s(108), &self.fonts.bold);

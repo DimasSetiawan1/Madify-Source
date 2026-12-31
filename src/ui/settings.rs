@@ -217,10 +217,10 @@ impl App {
             let v = self.glow(hit);
             let on = i == sec;
             if on {
-                c.round2(&r, s(12), 0x40 << 24 | ga & 0xffffff, 0x1c << 24 | gb & 0xffffff);
+                c.round(&r, self.rs(R_LG), alpha(k.accent, 0x40));
                 c.round2(&rect(r.left, (r.top + r.bottom) / 2 - step / 4, s(4), step / 2), s(2), ga, gb);
             } else if v > 0.0 {
-                c.round(&r, s(12), ((v * 255.0) as u32) << 24 | k.hover);
+                c.round(&r, self.rs(R_LG), alpha(k.hover, (v * 255.0) as u8));
             }
             let slide = if on { 0 } else { (v * s(3) as f32) as i32 };
             let fg = if on { k.text } else { lerp(k.dim, k.text, v) };
@@ -371,8 +371,7 @@ impl App {
         let x = (a.right - w) / 2;
         let y = ((a.top + a.bottom) / 2 - s(170)).max(a.top + s(16));
         self.card(c, &rect(x, y, w, s(320)), 0.0);
-        let (ga, gb) = self.grad();
-        c.round2(&rect(a.right / 2 - s(40), y + s(30), s(80), s(80)), s(26), 0x38 << 24 | ga & 0xffffff, 0x38 << 24 | gb & 0xffffff);
+        c.round2(&rect(a.right / 2 - s(40), y + s(30), s(80), s(80)), self.rs(R_XL), alpha(k.accent, 0x38), alpha(k.accent, 0x38));
         c.logo(a.right / 2 - s(24), y + s(46), s(48));
         c.text(tr(title), &rect(x + s(16), y + s(126), w - s(32), s(40)), &self.fonts.head, k.text, CENTER);
         let host = host_of(&self.tabs[self.active].url).to_string();

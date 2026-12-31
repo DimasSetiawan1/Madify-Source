@@ -74,10 +74,10 @@ impl App {
                     let d = rect(end - s(32), cy - s(16), s(32), s(32));
                     let v = self.glow(Hit::RowDel(i));
                     if v > 0.0 {
-                        c.round(&d, s(10), ((v * 255.0) as u32) << 24 | 0xe0263c);
+                        c.round(&d, self.rs(R_MD), alpha(k.danger, (v * 255.0) as u8));
                     }
                     if g > 0.0 {
-                        c.text("\u{E74D}", &d, &self.fonts.icon, lerp(k.dim, 0xffffff, v), CENTER);
+                        c.text("\u{E74D}", &d, &self.fonts.icon, lerp(k.dim, k.on_accent, v), CENTER);
                     }
                     self.hits.push((d, Hit::RowDel(i)));
                     end -= s(42);

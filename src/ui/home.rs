@@ -66,33 +66,33 @@ impl App {
         let ly = cy - s(126);
         c.glowing(&rect(cx - logo, ly - s(10), logo * 2, logo * 2 + s(20)), 0x8b7cff, 0.34);
         c.logo(cx - logo / 2, ly, logo);
-        c.text(&tr("Senang melihatmu lagi"), &rect(0, ly + logo + s(16), w, s(20)), &self.fonts.small, 0x9a9aae, CENTER);
+        c.text(&tr("Senang melihatmu lagi"), &rect(0, ly + logo + s(16), w, s(20)), &self.fonts.small, k.tertiary, CENTER);
         let title = tr("Mau cari apa hari ini?");
-        c.text(&title, &rect(0, ly + logo + s(36), w, s(52)), &self.fonts.hello, 0xf4f5fb, CENTER);
+        c.text(&title, &rect(0, ly + logo + s(36), w, s(52)), &self.fonts.hello, k.text, CENTER);
 
-        // Kotak pencarian: pil semi-transparan, border tipis, tombol kirim bulat putih di kanan.
+        // Kotak pencarian: pil semi-transparan, border tipis, tombol kirim bulat di kanan.
         // Pil beranda: tempat ketik alamat. Teks placeholder milik kotak EDIT asli (yang
         // menutupi pil saat beranda hendak diketik), jadi di sini hanya digambar saat kosong.
         let b = self.home_pill();
         let bw = b.right - b.left;
         let v = self.glow(Hit::Omni);
         let editing = self.typed || unsafe { GetFocus() } == self.edit;
-        c.round(&inset(&b, -s(2)), s(26), ((v * 40.0) as u32) << 24 | 0x00ffffff);
-        c.round(&b, s(24), 0xa6141420);
-        c.ring(&b, s(24), s(1), ((72.0 + v * 90.0) as u32) << 24 | 0x00ffffff, ((72.0 + v * 90.0) as u32) << 24 | 0x00ffffff);
+        c.round(&inset(&b, -s(2)), s(26), alpha(k.accent, (v * 40.0) as u8));
+        c.round(&b, self.rs(R_2XL), alpha(k.field, 0xe6));
+        c.ring(&b, self.rs(R_2XL), s(1), alpha(k.line_strong, (72.0 + v * 90.0) as u8), alpha(k.line_strong, (72.0 + v * 90.0) as u8));
         if !editing {
             let placeholder = tr("Cari di web atau ketik alamat");
-            c.text(&placeholder, &rect(b.left + s(22), b.top, bw - s(84), b.bottom - b.top), &self.fonts.semi, lerp(0x9a9aae, 0xe7e8f5, v), LEFT);
+            c.text(&placeholder, &rect(b.left + s(22), b.top, bw - s(84), b.bottom - b.top), &self.fonts.semi, lerp(k.tertiary, k.text, v), LEFT);
         }
         let go = rect(b.right - s(42), b.top + s(6), s(36), s(36));
-        c.round(&go, s(18), lerp(0xf4f5fb, 0xffffff, v));
+        c.round(&go, s(18), op(lerp(k.accent_button, k.accent, v)));
         // panah kanan digambar langsung supaya tidak bergantung pada pemetaan glyph font ikon
         // (busur 2 segmen membentuk chevron ">").
         let (gx, gy) = ((go.left + go.right) as f32 / 2.0, (go.top + go.bottom) as f32 / 2.0);
         let q = s(5) as f32;
-        c.chevron(gx - q * 0.35, gy - q, q * 2.0, s(2), 0xff14141f);
+        c.chevron(gx - q * 0.35, gy - q, q * 2.0, s(2), k.on_accent);
         self.hits.push((b, Hit::Omni));
-        let _ = (ga, gb, k);
+        let _ = (ga, gb);
     }
 
     /// Gambar kecil semua tema, dibuat ulang bila ukurannya berubah.
@@ -131,7 +131,7 @@ impl App {
             c.ring(&inset(&r, -s(3)), s(17), s(3), ga, gb);
             let b = rect(r.right - s(32), r.top + s(8), s(24), s(24));
             c.round2(&b, s(12), ga, gb);
-            c.text("\u{E73E}", &b, &self.fonts.tiny, 0xffffff, CENTER);
+            c.text("\u{E73E}", &b, &self.fonts.tiny, k.on_accent, CENTER);
         } else if g > 0.0 {
             let a = ((g * 255.0) as u32) << 24;
             c.ring(&inset(&r, -s(2)), s(16), s(2), a | ga & 0xffffff, a | gb & 0xffffff);
