@@ -78,11 +78,13 @@ impl Fonts {
     pub(crate) fn new(d: i32) -> Self {
         let s = |v: i32| v * d / 96;
         // Tab aktif digambar dengan GDI+ supaya latar dan teksnya ikut bentuk lengkung.
-        let semibold = w!("Segoe UI Semibold");
+        // Nama keluarga font dikirim sebagai &str; konversi ke wide-string ada di backend.
+        let semibold = "Segoe UI Semibold";
         let bold = TextGp::exists(semibold);
         // Segoe UI Variable Text ada di Windows 11; di Windows 10 jatuh ke Segoe UI.
-        let variable = w!("Segoe UI Variable Text");
+        let variable = "Segoe UI Variable Text";
         let has_variable = TextGp::exists(variable);
+        let face = if has_variable { variable } else if bold { semibold } else { "Segoe UI" };
         Self {
             ui: Font::new(s(14), 400, false),
             semi: Font::new(s(14), 400, false),
@@ -94,7 +96,7 @@ impl Fonts {
             icon: Font::new(s(14), 400, true),
             tiny: Font::new(s(10), 400, true),
             head: Font::new(s(26), 350, false),
-            tab: TextGp::new(if has_variable { variable } else if bold { semibold } else { w!("Segoe UI") }, s(14) as f32, !bold),
+            tab: TextGp::new(face, s(14) as f32, !bold),
         }
     }
 }

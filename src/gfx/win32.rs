@@ -150,13 +150,22 @@ pub struct Font(pub HFONT, Cell<*mut GpFont>);
 /// Font GDI+ yang bisa digambar di kanvas tanpa dimensi (lihat `Canvas::shape_text`).
 pub struct TextGp(*mut GpFont);
 
+/// Ubah `&str` menjadi UTF-16 berakhiran nol, untuk API Windows yang butuh `PCWSTR`.
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
 impl TextGp {
     /// Font dari nama keluarga dan tinggi em (px).
-    pub fn new(face: windows::core::PCWSTR, px: f32, bold: bool) -> Self {
+    ///
+    /// Nama keluarga diterima sebagai `&str` supaya pemanggil tidak perlu
+    /// pointer wide-string Windows; konversi ke UTF-16 dilakukan di sini.
+    pub fn new(face: &str, px: f32, bold: bool) -> Self {
+        let mut wide = to_wide(face);
         let mut f = null_mut();
         unsafe {
             let mut fam: *mut GpFontFamily = null_mut();
-            if GdipCreateFontFamilyFromName(face, null_mut(), &mut fam).0 == 0 {
+            if GdipCreateFontFamilyFromName(windows::core::PCWSTR(wide.as_mut_ptr()), null_mut(), &mut fam).0 == 0 {
                 let style = if bold { FontStyleBold.0 } else { FontStyleRegular.0 };
                 GdipCreateFont(fam, px, style, UnitPixel, &mut f);
                 GdipDeleteFontFamily(fam);
@@ -166,10 +175,11 @@ impl TextGp {
     }
 
     /// Nama keluarga yang tersedia di sistem (mis. "Segoe UI" atau "Segoe UI Semibold").
-    pub fn exists(face: windows::core::PCWSTR) -> bool {
+    pub fn exists(face: &str) -> bool {
+        let mut wide = to_wide(face);
         unsafe {
             let mut fam: *mut GpFontFamily = null_mut();
-            let st = GdipCreateFontFamilyFromName(face, null_mut(), &mut fam);
+            let st = GdipCreateFontFamilyFromName(windows::core::PCWSTR(wide.as_mut_ptr()), null_mut(), &mut fam);
             if !fam.is_null() {
                 GdipDeleteFontFamily(fam);
             }

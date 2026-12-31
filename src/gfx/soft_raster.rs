@@ -283,6 +283,107 @@ impl Bitmap {
         self.polyline(&pts, t.max(1) as f32, argb);
     }
 
+    /// Isi poligon dengan warna/gradien. Titik `pts` di koordinat layar.
+    ///
+    /// Dipakai untuk bentuk yang tidak bisa dinyatakan sebagai kotak bersudut
+    /// bulat (mis. logo dan siluet tab). Anti-alias memakai 4 subsampel per piksel.
+    pub fn fill_polygon(&mut self, pts: &[(f32, f32)], ink: Ink, smooth: bool) {
+        if pts.len() < 3 {
+            return;
+        }
+        let (mut l, mut r, mut tp, mut bt) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for (x, y) in pts {
+            l = l.min(*x);
+            r = r.max(*x);
+            tp = tp.min(*y);
+            bt = bt.max(*y);
+        }
+        let c = self.clip(&Rect {
+            left: l.floor() as i32 - 1,
+            top: tp.floor() as i32 - 1,
+            right: r.ceil() as i32 + 1,
+            bottom: bt.ceil() as i32 + 1,
+        });
+        if width(&c) <= 0 || height(&c) <= 0 {
+            return;
+        }
+        let span = (r - l).max(1.0);
+        // Pola subsampel: tengah saja bila tidak perlu halus.
+        let subs: &[(f32, f32)] = if smooth { &[(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] } else { &[(0.5, 0.5)] };
+        let step = 1.0 / subs.len() as f32;
+        for y in c.top..c.bottom {
+            for x in c.left..c.right {
+                let mut hits = 0.0;
+                for (ox, oy) in subs {
+                    if inside_polygon(x as f32 + ox, y as f32 + oy, pts) {
+                        hits += 1.0;
+                    }
+                }
+                let cover = hits * step;
+                if cover <= 0.0 {
+                    continue;
+                }
+                let t = ((x as f32 + 0.5 - l) / span).clamp(0.0, 1.0);
+                self.put(x, y, ink.at(t), cover);
+            }
+        }
+    }
+
+    /// Isi poligon dengan gradien vertikal (atas ke bawah).
+    pub fn fill_polygon_v(&mut self, pts: &[(f32, f32)], a1: u32, a2: u32, smooth: bool) {
+        if pts.len() < 3 {
+            return;
+        }
+        let (mut tp, mut bt) = (f32::MAX, f32::MIN);
+        for (_, y) in pts {
+            tp = tp.min(*y);
+            bt = bt.max(*y);
+        }
+        let span = (bt - tp).max(1.0);
+        self.fill_polygon_where(pts, smooth, |y| lerp_argb(a1, a2, ((y - tp) / span).clamp(0.0, 1.0)));
+    }
+
+    /// Isi poligon dengan warna dari fungsi posisi baris.
+    fn fill_polygon_where(&mut self, pts: &[(f32, f32)], smooth: bool, color: impl Fn(f32) -> u32) {
+        if pts.len() < 3 {
+            return;
+        }
+        let (mut l, mut r, mut tp, mut bt) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for (x, y) in pts {
+            l = l.min(*x);
+            r = r.max(*x);
+            tp = tp.min(*y);
+            bt = bt.max(*y);
+        }
+        let c = self.clip(&Rect {
+            left: l.floor() as i32 - 1,
+            top: tp.floor() as i32 - 1,
+            right: r.ceil() as i32 + 1,
+            bottom: bt.ceil() as i32 + 1,
+        });
+        if width(&c) <= 0 || height(&c) <= 0 {
+            return;
+        }
+        let subs: &[(f32, f32)] =
+            if smooth { &[(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] } else { &[(0.5, 0.5)] };
+        let step = 1.0 / subs.len() as f32;
+        for y in c.top..c.bottom {
+            let col = color(y as f32 + 0.5);
+            for x in c.left..c.right {
+                let mut hits = 0.0;
+                for (ox, oy) in subs {
+                    if inside_polygon(x as f32 + ox, y as f32 + oy, pts) {
+                        hits += 1.0;
+                    }
+                }
+                let cover = hits * step;
+                if cover > 0.0 {
+                    self.put(x, y, col, cover);
+                }
+            }
+        }
+    }
+
     /// Garis lurus antar-titik berurutan, tebal `t`, ujung membulat.
     pub fn polyline(&mut self, pts: &[(f32, f32)], t: f32, argb: u32) {
         if pts.len() < 2 {
@@ -389,6 +490,51 @@ fn coverage_at(r: &Rect, radius: f32, x: i32, y: i32) -> f32 {
     let lc = l.max(x as f32);
     let rc = rr.min(x as f32 + 1.0);
     (rc - lc).clamp(0.0, 1.0)
+}
+
+/// Ratakan kurva Bezier (derajat 3, titik kontrol berurutan) menjadi poligon.
+///
+/// Dipakai logo Madify yang memang didefinisikan sebagai rangkaian `GdipAddPathBeziers`.
+/// Tiap ruas 4 titik menjadi kurva kubik; sisanya diabaikan bila tidak kelipatan 3.
+pub fn flatten_beziers(pts: &[(f32, f32)], steps: usize) -> Vec<(f32, f32)> {
+    let steps = steps.clamp(2, 64);
+    let mut out = Vec::with_capacity(pts.len() * steps);
+    if pts.len() < 4 {
+        return pts.to_vec();
+    }
+    out.push(pts[0]);
+    let mut i = 0;
+    while i + 3 < pts.len() {
+        let (p0, p1, p2, p3) = (pts[i], pts[i + 1], pts[i + 2], pts[i + 3]);
+        for s in 1..=steps {
+            let t = s as f32 / steps as f32;
+            let u = 1.0 - t;
+            let x = u * u * u * p0.0 + 3.0 * u * u * t * p1.0 + 3.0 * u * t * t * p2.0 + t * t * t * p3.0;
+            let y = u * u * u * p0.1 + 3.0 * u * u * t * p1.1 + 3.0 * u * t * t * p2.1 + t * t * t * p3.1;
+            out.push((x, y));
+        }
+        i += 3;
+    }
+    out
+}
+
+/// Apakah titik berada di dalam poligon (aturan ganjil-genap).
+fn inside_polygon(px: f32, py: f32, pts: &[(f32, f32)]) -> bool {
+    let mut inside = false;
+    let n = pts.len();
+    let mut j = n - 1;
+    for i in 0..n {
+        let (xi, yi) = pts[i];
+        let (xj, yj) = pts[j];
+        if (yi > py) != (yj > py) {
+            let t = (py - yi) / (yj - yi);
+            if px < xi + t * (xj - xi) {
+                inside = !inside;
+            }
+        }
+        j = i;
+    }
+    inside
 }
 
 /// Jarak titik ke segmen garis.

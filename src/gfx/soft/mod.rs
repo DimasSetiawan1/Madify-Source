@@ -1,0 +1,585 @@
+//! Backend gambar untuk OS non-Windows: rasterizer perangkat lunak.
+//!
+//! Kontraknya sama dengan `gfx/win32.rs`, jadi `src/ui` tidak perlu tahu bedanya.
+//! Satu perbedaan penting: di sini `HDC` adalah penunjuk ke `Bitmap` milik
+//! `Surface`, bukan handle GDI. `Surface` menyimpan bitmap di `Box`, jadi
+//! alamatnya tetap sah walau `Surface` dipindah; `Canvas` hanya meminjamnya.
+//!
+//! Teks masih berupa blok penanda (belum ada glyph sungguhan), karena
+//! menggambar huruf butuh rasterisasi font. Lihat catatan di `Canvas::text`.
+
+use crate::gfx::soft_raster::{Bitmap, Ink};
+use crate::plat::{height, width, Rect};
+
+pub use crate::plat::{hit, rect};
+
+/// Penunjuk ke bitmap tujuan. Setara `HDC` di Windows: tipe ringan dan `Copy`.
+pub type HDC = *mut Bitmap;
+
+/// Warna `0xRRGGBB` dengan opasitas `a`.
+pub fn alpha(rgb: u32, a: u8) -> u32 {
+    (a as u32) << 24 | (rgb & 0x00ff_ffff)
+}
+
+/// Di GDI, `COLORREF` menukar urutan kanal. Di sini warna sudah ARGB/RGB biasa,
+/// jadi fungsi ini hanya meneruskan nilainya supaya pemanggil tidak perlu `cfg`.
+pub fn cr(rgb: u32) -> u32 {
+    rgb
+}
+
+/// Tidak ada inisialisasi global yang dibutuhkan (GDI+ butuh ini, kita tidak).
+pub fn startup() {}
+
+/// Perataan teks. Nilainya sengaja sama seperti `DT_*` Windows.
+pub type DrawTextFormat = u32;
+pub const LEFT: DrawTextFormat = 0;
+pub const CENTER: DrawTextFormat = 1;
+pub const RIGHT: DrawTextFormat = 2;
+
+/// Bitmap di memori, dipakai untuk double-buffer dan cache wallpaper.
+pub struct Surface {
+    pub dc: HDC,
+    bmp: Box<Bitmap>,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Surface {
+    pub fn new(_reference: HDC, w: i32, h: i32) -> Self {
+        let mut bmp = Box::new(Bitmap::new(w.max(1), h.max(1)));
+        // Alamat heap stabil selama Box hidup, termasuk saat Surface dipindah.
+        let dc: HDC = &mut *bmp as *mut Bitmap;
+        let (w, h) = (bmp.w, bmp.h);
+        Self { dc, bmp, w, h }
+    }
+
+    pub fn from_pixels(_reference: HDC, px: &[u32], w: i32, h: i32) -> Self {
+        let mut bmp = Box::new(Bitmap::from_pixels(px, w, h));
+        let dc: HDC = &mut *bmp as *mut Bitmap;
+        let (w, h) = (bmp.w, bmp.h);
+        Self { dc, bmp, w, h }
+    }
+
+    /// Tampilkan memenuhi ukuran lain (dipakai sebentar saat jendela diubah ukurannya).
+    pub fn stretch_to(&self, dc: HDC, x: i32, y: i32, w: i32, h: i32) {
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let mut tmp = Bitmap::new(w, h);
+        for ty in 0..h {
+            let sy = ((ty as f32 + 0.5) / h as f32 * self.h as f32) as i32;
+            for tx in 0..w {
+                let sx = ((tx as f32 + 0.5) / w as f32 * self.w as f32) as i32;
+                tmp.px[(ty * w + tx) as usize] = self.bmp.px[(sy.min(self.h - 1) * self.w + sx.min(self.w - 1)) as usize];
+            }
+        }
+        if !dc.is_null() {
+            unsafe { (*dc).blit(&tmp, x, y) };
+        }
+    }
+
+    pub fn copy_to(&self, dc: HDC, x: i32, y: i32) {
+        if !dc.is_null() {
+            unsafe { (*dc).blit(&self.bmp, x, y) };
+        }
+    }
+
+    /// Salin `r` (koordinat surface) ke `(x, y)` di `dc`; warna `key` tidak ikut tersalin.
+    pub fn blit_over(&self, dc: HDC, r: &Rect, x: i32, y: i32, key: u32) {
+        if dc.is_null() {
+            return;
+        }
+        let clip = Bitmap::from_pixels(
+            &self.bmp.px,
+            self.w,
+            self.h,
+        );
+        unsafe { (*dc).blit_keyed(&clip, x - r.left, y - r.top, key) };
+    }
+
+    /// Lapisan warna tembus pandang di atas satu area.
+    #[allow(dead_code)]
+    pub fn shade(&self, r: &Rect, argb: u32) {
+        Canvas::new(self.dc).shade(r, argb);
+    }
+
+    /// Tutup sudut `r` dengan warna latar.
+    #[allow(dead_code)]
+    pub fn mask(&self, r: &Rect, radius: i32, argb: u32) {
+        Canvas::new(self.dc).mask(r, radius, argb);
+    }
+
+    /// Garis tepi bawah `r` dengan ujung melengkung.
+    #[allow(dead_code)]
+    pub fn border_bottom(&self, r: &Rect, radius: i32, argb: u32) {
+        Canvas::new(self.dc).border_bottom(r, radius, argb);
+    }
+}
+
+/// Font. Di backend ini hanya menyimpan metrik; glyph belum digambar.
+pub struct Font {
+    px: i32,
+    bold: bool,
+}
+
+impl Font {
+    pub fn new(px: i32, _weight: i32, icon: bool) -> Self {
+        Self { px: px.max(1), bold: !icon && px >= 16 }
+    }
+
+    pub fn px(&self) -> i32 {
+        self.px
+    }
+
+    /// Lebar rata-rata satu karakter. Tanpa font sungguhan, dipakai pendekatan
+    /// lebar tetap yang cukup untuk mengukur tata letak.
+    fn advance(&self) -> f32 {
+        (self.px as f32) * if self.bold { 0.56 } else { 0.53 }
+    }
+}
+
+/// Font yang dipakai menggambar di kanvas tanpa dimensi.
+pub struct TextGp {
+    px: i32,
+    bold: bool,
+}
+
+impl TextGp {
+    /// `face` diabaikan: backend ini belum punya pemilih keluarga font.
+    pub fn new(_face: &str, px: f32, bold: bool) -> Self {
+        Self { px: px.max(1.0) as i32, bold }
+    }
+
+    /// Tidak ada keluarga font yang bisa diperiksa, jadi selalu `false` supaya
+    /// pemanggil memakai jalur cadangan.
+    pub fn exists(_face: &str) -> bool {
+        false
+    }
+
+    pub fn px(&self) -> i32 {
+        self.px
+    }
+}
+
+/// Gambar yang sudah dibaca ke memori.
+pub struct Image {
+    w: i32,
+    h: i32,
+    px: Vec<u32>,
+}
+
+impl Image {
+    /// Belum ada dekoder gambar, jadi hanya format mentah `.rgba` yang dikenali:
+    /// 8 byte pertama lebar dan tinggi (`u32` little-endian), sisanya piksel ARGB.
+    pub fn from_file(path: &std::path::Path) -> Option<Self> {
+        let data = std::fs::read(path).ok()?;
+        if path.extension()?.to_str()? != "rgba" || data.len() < 8 {
+            return None;
+        }
+        let w = u32::from_le_bytes(data[0..4].try_into().ok()?) as i32;
+        let h = u32::from_le_bytes(data[4..8].try_into().ok()?) as i32;
+        if w <= 0 || h <= 0 {
+            return None;
+        }
+        let n = (w * h) as usize;
+        let mut px = Vec::with_capacity(n);
+        for i in 0..n {
+            let at = 8 + i * 4;
+            if at + 4 > data.len() {
+                break;
+            }
+            px.push(u32::from_le_bytes(data[at..at + 4].try_into().ok()?));
+        }
+        if px.len() != n {
+            return None;
+        }
+        Some(Self { w, h, px })
+    }
+
+    fn sample(&self, x: f32, y: f32) -> u32 {
+        let sx = x.round().clamp(0.0, (self.w - 1) as f32) as i32;
+        let sy = y.round().clamp(0.0, (self.h - 1) as f32) as i32;
+        self.px[(sy * self.w + sx) as usize]
+    }
+}
+
+pub struct Canvas {
+    dc: HDC,
+}
+
+impl Canvas {
+    pub fn new(dc: HDC) -> Self {
+        Self { dc }
+    }
+
+    /// Bitmap tujuan. `Canvas` hanya dibuat dari `Surface` yang masih hidup,
+    /// jadi penunjuk ini selalu sah selama pemakaian normal.
+    fn bm(&self) -> &mut Bitmap {
+        unsafe { &mut *self.dc }
+    }
+
+    pub fn fill(&self, r: &Rect, rgb: u32) {
+        self.bm().fill_rect(r, rgb);
+    }
+
+    /// Lapisan warna tembus pandang di atas satu area.
+    #[allow(dead_code)]
+    pub fn shade(&self, r: &Rect, argb: u32) {
+        self.bm().shade(r, argb);
+    }
+
+    /// Glow radial persegi, sama seperti backend GDI+.
+    pub fn glowing(&self, r: &Rect, rgb: u32, a: f32) {
+        self.bm().glowing(r, rgb, a);
+    }
+
+    /// Kotak bersudut bulat; warna 0xAARRGGBB.
+    pub fn round(&self, r: &Rect, radius: i32, argb: u32) {
+        self.bm().fill_rounded(r, radius, Ink::solid(argb));
+    }
+
+    /// Kotak bersudut bulat dengan gradasi dari kiri ke kanan.
+    pub fn round2(&self, r: &Rect, radius: i32, argb: u32, argb2: u32) {
+        self.bm().fill_rounded(r, radius, Ink::gradient(argb, argb2));
+    }
+
+    /// Bingkai bersudut bulat setebal `t`, di dalam `r`.
+    pub fn ring(&self, r: &Rect, radius: i32, t: i32, argb: u32, argb2: u32) {
+        self.bm().ring(r, radius, t, Ink::gradient(argb, argb2));
+    }
+
+    /// Tutup keempat sudut `r` dengan warna latar.
+    pub fn corners(&self, r: &Rect, radius: i32, argb: u32) {
+        self.bm().corners(r, radius, argb);
+    }
+
+    #[allow(dead_code)]
+    pub fn mask(&self, r: &Rect, radius: i32, argb: u32) {
+        self.bm().corners(r, radius, argb);
+    }
+
+    /// Garis patah-patah 2 segmen (chevron ">").
+    pub fn chevron(&self, x: f32, y: f32, h: f32, t: i32, argb: u32) {
+        self.bm().chevron(x, y, h, t, argb);
+    }
+
+    /// Busur seperempat/seperdelapan lingkaran selebar 1px.
+    #[allow(dead_code)]
+    pub fn stroke_arc(&self, x: f32, y: f32, r: f32, a0: f32, argb: u32) {
+        let box_ = rect(x as i32, y as i32, (r * 2.0) as i32, (r * 2.0) as i32);
+        self.bm().arc(&box_, 1, argb, a0, 90.0);
+    }
+
+    /// Busur setebal `t` di dalam `r`; sudut derajat, 0 = kanan.
+    pub fn arc(&self, r: &Rect, t: i32, argb: u32, start: f32, sweep: f32) {
+        self.bm().arc(r, t, argb, start, sweep);
+    }
+
+    /// Gambar teks.
+    ///
+    /// Belum ada rasterisasi glyph: sementara ini yang digambar adalah blok
+    /// penanda per karakter dengan lebar sesuai metrik font. Artinya tata letak
+    /// dan ukuran bisa diverifikasi, tetapi hurufnya belum terbaca.
+    pub fn text(&self, s: &str, r: &Rect, font: &Font, rgb: u32, align: DrawTextFormat) {
+        let len = s.chars().count() as f32;
+        if len <= 0.0 {
+            return;
+        }
+        let adv = font.advance();
+        let total = adv * len;
+        let start = match align {
+            CENTER => r.left as f32 + (width(r) as f32 - total) / 2.0,
+            RIGHT => r.right as f32 - total,
+            _ => r.left as f32,
+        };
+        let th = font.px as f32 * 0.62;
+        let top = r.top as f32 + (height(r) as f32 - th) / 2.0;
+        let argb = rgb | 0xff00_0000;
+        let mut x = start;
+        for ch in s.chars() {
+            if !ch.is_whitespace() {
+                let b = Rect {
+                    left: (x + adv * 0.12) as i32,
+                    top: top as i32,
+                    right: (x + adv * 0.88) as i32,
+                    bottom: (top + th) as i32,
+                };
+                self.bm().fill_rounded(&b, 1, Ink::solid(argb));
+            }
+            x += adv;
+        }
+    }
+
+    /// Lebar teks menurut metrik font.
+    pub fn text_width(&self, s: &str, font: &Font) -> i32 {
+        (font.advance() * s.chars().count() as f32).ceil() as i32
+    }
+
+    /// Teks yang dibungkus ke beberapa baris.
+    pub fn para(&self, s: &str, r: &Rect, font: &Font, rgb: u32) {
+        let lh = font.px + font.px / 3;
+        let mut y = r.top;
+        for line in wrap(s, width(r), font.advance()) {
+            if y + lh > r.bottom {
+                break;
+            }
+            let lr = Rect { left: r.left, top: y, right: r.right, bottom: y + lh };
+            self.text(&line, &lr, font, rgb, LEFT);
+            y += lh;
+        }
+    }
+
+    /// Tinggi teks setelah dibungkus selebar `w`.
+    pub fn para_height(&self, s: &str, w: i32, font: &Font) -> i32 {
+        let lh = font.px + font.px / 3;
+        lh * wrap(s, w, font.advance()).len() as i32
+    }
+
+    /// Gambar penuh di dalam `r` (dipakai untuk wallpaper beranda).
+    pub fn image(&self, img: &Image, r: &Rect) {
+        for y in r.top..r.bottom {
+            for x in r.left..r.right {
+                let sx = (x - r.left) as f32 / width(r).max(1) as f32 * img.w as f32;
+                let sy = (y - r.top) as f32 / height(r).max(1) as f32 * img.h as f32;
+                let v = img.sample(sx, sy);
+                if !self.dc.is_null() {
+                    self.bm().fill_rect(&rect(x, y, 1, 1), v);
+                }
+            }
+        }
+    }
+
+    /// Sama seperti `image`; sudut bulat belum dipotong di backend ini.
+    pub fn image_round(&self, img: &Image, r: &Rect, _radius: i32) {
+        self.image(img, r);
+    }
+
+    /// Gambar memenuhi area sambil menjaga rasio (crop tengah).
+    pub fn cover(&self, img: &Image, w: i32, h: i32) {
+        let scale = (w as f32 / img.w as f32).max(h as f32 / img.h as f32);
+        let (dw, dh) = (img.w as f32 * scale, img.h as f32 * scale);
+        let (ox, oy) = ((w as f32 - dw) / 2.0, (h as f32 - dh) / 2.0);
+        for y in 0..h {
+            for x in 0..w {
+                let v = img.sample((x as f32 - ox) / scale, (y as f32 - oy) / scale);
+                self.bm().fill_rect(&rect(x, y, 1, 1), v);
+            }
+        }
+    }
+
+    /// Garis tepi 1px di bagian bawah `r` yang kedua ujungnya melengkung ke atas.
+    pub fn border_bottom(&self, r: &Rect, radius: i32, argb: u32) {
+        let r0 = radius.max(0) as f32;
+        let (l, rt) = (r.left as f32 + r0, r.right as f32 - r0);
+        let (ym, yb) = (r.top as f32 - r0, r.bottom as f32 - r0);
+        let mut pts = vec![(l - r0, ym)];
+        for i in (0..=6).rev() {
+            let a = std::f32::consts::FRAC_PI_2 * i as f32 / 6.0;
+            pts.push((l - r0 * a.sin(), yb + r0 * a.cos()));
+        }
+        pts.push((l, r.bottom as f32));
+        pts.push((rt, r.bottom as f32));
+        for i in 0..=6 {
+            let a = std::f32::consts::FRAC_PI_2 * i as f32 / 6.0;
+            pts.push((rt + r0 * a.sin(), yb + r0 * a.cos()));
+        }
+        pts.push((rt + r0, ym));
+        self.bm().polyline(&pts, 1.0, argb);
+    }
+
+    /// Siluet tab aktif yang menyatu dengan panel konten (bubble).
+    ///
+    /// Bentuknya sama dengan backend GDI+: tepi atas panel, naik ke sisi tab,
+    /// memutar sudut tab, turun lewat lengkung terbalik, lalu mengelilingi panel.
+    pub fn bubble(&self, r: &Rect, f: &Rect, rad: i32, sec: i32, pr: i32, fill: u32, border: u32) {
+        if width(f) <= 0 || height(f) <= 0 {
+            return;
+        }
+        let pts = bubble_path(r, f, rad, sec, pr);
+        if fill != 0 {
+            self.bm().fill_polygon(&pts, Ink::solid(fill), true);
+        }
+        if border != 0 {
+            let mut closed = pts.clone();
+            if let Some(first) = closed.first().copied() {
+                closed.push(first);
+            }
+            self.bm().polyline(&closed, 1.0, border);
+        }
+    }
+
+    /// Bentuk "seam": tab dengan kaki melengkung yang menempel ke garis panel.
+    pub fn seam(&self, r: &Rect, rad: i32, gate_y: i32, w: i32, gap: i32, h: i32, argb: u32) {
+        if width(r) <= 0 || h <= 0 || w <= 0 {
+            return;
+        }
+        self.bm().fill_polygon(&seam_path(r, rad, gate_y, w, gap, h), Ink::solid(argb), true);
+    }
+
+    /// Gambar logo Madify: dua bentuk Bezier dengan gradien vertikal.
+    pub fn logo(&self, x: i32, y: i32, size: i32) {
+        const L: [f32; 38] = [
+            12., 96., 0., 66., 20., 48., 27., 16., 41., 32., 47., 50., 58., 63., 57., 73., 54., 80., 49., 87.,
+            42., 80., 37., 72., 34., 63., 27., 73., 26., 84., 31., 96., 25., 96., 18., 96., 12., 96.,
+        ];
+        const R: [f32; 38] = [
+            49., 87., 42., 60., 66., 38., 61., 3., 86., 22., 104., 60., 88., 96., 82., 96., 75., 96., 69., 96.,
+            74., 84., 74., 73., 68., 62., 63., 72., 57., 80., 49., 87., 49., 87., 49., 87., 49., 87.,
+        ];
+        let k = size as f32 / 100.0;
+        for (pts, a, b) in [(L, 0xffff_7a2f, 0xffa3_125e), (R, 0xffff_d84a, 0xffff_4b2b)] {
+            let raw: Vec<(f32, f32)> =
+                pts.chunks(2).map(|c| (x as f32 + c[0] * k, y as f32 + c[1] * k)).collect();
+            let poly = crate::gfx::soft_raster::flatten_beziers(&raw, 8);
+            self.bm().fill_polygon_v(&poly, a, b, true);
+        }
+    }
+
+    /// Teks yang digambar di dalam bentuk berwarna (dipakai tab aktif).
+    ///
+    /// `font` di sini `TextGp`, yang di backend ini hanya menyimpan ukuran, jadi
+    /// teks digambar dengan metrik yang sama seperti `text`.
+    pub fn shape_text(&self, r: &Rect, fill: u32, fill2: u32, s: &str, fg: u32, font: &TextGp) {
+        if width(r) <= 0 || height(r) <= 0 {
+            return;
+        }
+        if fill != 0 {
+            self.bm().fill_rounded(r, 0, Ink::gradient(fill, fill2));
+        }
+        if !s.is_empty() {
+            let f = Font { px: font.px.max(1), bold: font.bold };
+            self.text(s, r, &f, fg, CENTER);
+        }
+    }
+
+    /// Ikon tombol jendela (minimize, maximize/restore, close).
+    pub fn winglyph(&self, r: &Rect, glyph: u32, hover: f32, fg: u32, hover_bg: u32, radius: i32) {
+        if hover > 0.0 {
+            let a = (hover.clamp(0.0, 1.0) * 255.0) as u8;
+            self.bm().fill_rounded(r, radius, Ink::solid(alpha(hover_bg, a)));
+        }
+        let (cx, cy) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
+        let d = height(r) as f32 * 0.16;
+        let t = if height(r) > 24 { 2.0 } else { 1.0 };
+        let col = fg | 0xff00_0000;
+        match glyph {
+            1 => self.bm().polyline(&[(cx - d, cy), (cx + d, cy)], t, col),
+            2 => {
+                let b = [(cx - d, cy - d), (cx + d, cy - d), (cx + d, cy + d), (cx - d, cy + d), (cx - d, cy - d)];
+                self.bm().polyline(&b, t, col);
+            }
+            3 => {
+                // restore: dua kotak bertumpuk
+                let o = [(cx - d + 1.5, cy - d - 1.5), (cx + d + 1.5, cy - d - 1.5), (cx + d + 1.5, cy + d - 1.5)];
+                self.bm().polyline(&o, t, col);
+                let b = [(cx - d - 1.5, cy - d + 1.5), (cx + d - 1.5, cy - d + 1.5), (cx + d - 1.5, cy + d + 1.5), (cx - d - 1.5, cy + d + 1.5)];
+                self.bm().polyline(&[(cx - d - 1.5, cy + d + 1.5), b[0], b[1], b[2], b[3], (cx - d - 1.5, cy + d + 1.5)], t, col);
+            }
+            _ => {
+                self.bm().polyline(&[(cx - d, cy - d), (cx + d, cy + d)], t, col);
+                self.bm().polyline(&[(cx + d, cy - d), (cx - d, cy + d)], t, col);
+            }
+        }
+    }
+}
+
+/// Titik-titik pada busur elips, mengikuti konvensi GDI+ (0 = kanan, searah jarum jam).
+fn arc_points(r: &Rect, start: f32, sweep: f32, steps: usize) -> Vec<(f32, f32)> {
+    let cx = (r.left + r.right) as f32 / 2.0;
+    let cy = (r.top + r.bottom) as f32 / 2.0;
+    let rx = width(r) as f32 / 2.0;
+    let ry = height(r) as f32 / 2.0;
+    (0..=steps)
+        .map(|i| {
+            let a = (start + sweep * i as f32 / steps as f32).to_radians();
+            (cx + rx * a.cos(), cy + ry * a.sin())
+        })
+        .collect()
+}
+
+/// Rangkaian titik untuk siluet tab aktif + panel (bubble).
+fn bubble_path(r: &Rect, f: &Rect, rad: i32, sec: i32, pr: i32) -> Vec<(f32, f32)> {
+    let (xl, xr) = (r.left as f32, r.right as f32);
+    let yt = r.top as f32;
+    let (fl, fr, ft, fb) = (f.left as f32, f.right as f32, f.top as f32, f.bottom as f32);
+    let (a, c, q) = (rad.max(0) as f32, sec.max(0) as f32, pr.max(0) as f32);
+    let mut p = vec![(fl + q, ft), (xl - c, ft)];
+    p.extend(arc_points(&rect(xl as i32 - c as i32, (ft - c * 2.0) as i32, (c * 2.0) as i32, (c * 2.0) as i32), 90.0, 90.0, 8));
+    p.push((xl, ft - c));
+    p.push((xl, yt + a));
+    p.extend(arc_points(&rect(xl as i32, yt as i32, (a * 2.0) as i32, (a * 2.0) as i32), 180.0, 90.0, 8));
+    p.push((xl + a, yt));
+    p.push((xr - a, yt));
+    p.extend(arc_points(&rect((xr - a * 2.0) as i32, yt as i32, (a * 2.0) as i32, (a * 2.0) as i32), 270.0, 90.0, 8));
+    p.push((xr, yt + a));
+    p.push((xr, ft - c));
+    p.extend(arc_points(&rect(xr as i32, (ft - c * 2.0) as i32, (c * 2.0) as i32, (c * 2.0) as i32), 180.0, 90.0, 8));
+    p.push((xr + c, ft));
+    p.push((fr - q, ft));
+    p.extend(arc_points(&rect((fr - q * 2.0) as i32, ft as i32, (q * 2.0) as i32, (q * 2.0) as i32), 270.0, 90.0, 8));
+    p.push((fr, ft + q));
+    p.push((fr, fb - q));
+    p.extend(arc_points(&rect((fr - q * 2.0) as i32, (fb - q * 2.0) as i32, (q * 2.0) as i32, (q * 2.0) as i32), 0.0, 90.0, 8));
+    p.push((fr - q, fb));
+    p.push((fl + q, fb));
+    p.extend(arc_points(&rect(fl as i32, (fb - q * 2.0) as i32, (q * 2.0) as i32, (q * 2.0) as i32), 90.0, 90.0, 8));
+    p.push((fl, fb - q));
+    p.push((fl, ft + q));
+    p.extend(arc_points(&rect(fl as i32, ft as i32, (q * 2.0) as i32, (q * 2.0) as i32), 180.0, 90.0, 8));
+    p
+}
+
+/// Rangkaian titik untuk bentuk "seam".
+fn seam_path(r: &Rect, rad: i32, gate_y: i32, w: i32, gap: i32, h: i32) -> Vec<(f32, f32)> {
+    let (xl, xr) = (r.left as f32, r.right as f32);
+    let (top, bot) = (r.top as f32, r.bottom as f32);
+    let rf = rad.max(0) as f32;
+    let hh = (h - 1).max(0) as f32;
+    let (wf, gf, y) = (w as f32, gap as f32, gate_y as f32);
+    let mut p = Vec::new();
+    p.extend(arc_points(&rect(xl as i32, top as i32, (rf * 2.0) as i32, (rf * 2.0) as i32), 180.0, 90.0, 6));
+    p.push((xl, top + rf));
+    p.push((xl, y - hh));
+    p.extend(arc_points(&rect((xl - gf - wf) as i32, (y - hh * 2.0) as i32, (wf * 2.0) as i32, (hh * 2.0) as i32), 270.0, 90.0, 6));
+    p.push((xl - gf - wf, y));
+    p.push((xl - gf, y));
+    p.push((xl, y));
+    p.push((xl, bot));
+    p.push((xr, bot));
+    p.push((xr, y));
+    p.push((xr + gf, y));
+    p.push((xr + gf + wf, y));
+    p.extend(arc_points(&rect((xr + gf - wf) as i32, (y - hh * 2.0) as i32, (wf * 2.0) as i32, (hh * 2.0) as i32), 180.0, 90.0, 6));
+    p.push((xr, y - hh));
+    p.push((xr, top + rf));
+    p.extend(arc_points(&rect((xr - rf * 2.0) as i32, top as i32, (rf * 2.0) as i32, (rf * 2.0) as i32), 270.0, 90.0, 6));
+    p
+}
+
+/// Pecah teks menjadi baris yang muat selebar `w`.
+fn wrap(s: &str, w: i32, adv: f32) -> Vec<String> {
+    let per_line = ((w as f32 / adv).floor().max(1.0)) as usize;
+    let mut out = Vec::new();
+    let mut line = String::new();
+    let mut n = 0;
+    for word in s.split_whitespace() {
+        let need = if line.is_empty() { word.chars().count() } else { n + 1 + word.chars().count() };
+        if need > per_line && !line.is_empty() {
+            out.push(std::mem::take(&mut line));
+            n = 0;
+        }
+        if !line.is_empty() {
+            line.push(' ');
+            n += 1;
+        }
+        line.push_str(word);
+        n += word.chars().count();
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
