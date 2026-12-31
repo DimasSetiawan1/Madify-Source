@@ -30,6 +30,9 @@ fn sumber_rilis() {
 }
 
 /// Server tiruan menggantikan GitHub: sidik cocok diterima, sidik salah dan alamat asing ditolak.
+/// Memakai HTTP asli (WinHTTP), yang saat ini hanya tersedia di Windows; di OS lain
+/// `google::http` masih stub yang menolak dengan pesan jelas.
+#[cfg(windows)]
 #[test]
 fn unduh_dan_cocokkan_sidik() {
     let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

@@ -142,7 +142,12 @@
         assert!(Page::from_url("madify://ngawur") == Page::Home);
         // Fitur Log konsol sudah dihapus: sesi tersimpan berisi madify://logs dibuka sebagai beranda.
         assert!(Page::from_url("madify://logs") == Page::Home);
+        // COLORREF Windows menyimpan 0x00BBGGRR, jadi kanal merah/biru ditukar.
+        // Backend gambar non-Windows memakai warna RGB biasa, jadi tidak ditukar.
+        #[cfg(windows)]
         assert_eq!(cr(0x112233).0, 0x332211);
+        #[cfg(not(windows))]
+        assert_eq!(cr(0x112233).0, 0x112233);
     }
 
     /// A3: klik bookmark yang indeksnya sudah basi (daftar menyusut) tidak boleh panik.
