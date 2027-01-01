@@ -442,3 +442,35 @@
         assert_eq!(w.right, f.right);
         assert_eq!(w.bottom, f.bottom);
     }
+
+    /// Lukis UI asli (beranda dan pengaturan) memakai backend gambar non-Windows.
+    /// Tujuannya memastikan lapisan UI yang ditulis untuk GDI benar-benar jalan di
+    /// backend kedua, bukan hanya diuji lewat layar tiruan di rasterizer.
+    /// Jalankan dengan MADIFY_PRATINJAU=folder untuk menyimpan hasilnya sebagai PNG.
+    #[cfg(not(windows))]
+    #[test]
+    pub(crate) fn ui_asli_terlukis_di_backend_lunak() {
+        use crate::gfx::soft_raster::Bitmap;
+        use crate::plat::win::set_client_size;
+        let (w, h) = (900, 620);
+        for (url, nama) in [("madify://home", "beranda"), ("madify://settings", "pengaturan")] {
+            // Ukuran klien diisi sendiri: di OS ini tidak ada jendela sungguhan.
+            set_client_size(w, h);
+            let mut a = app();
+            a.private = true;
+            a.add_tab(url, "");
+            a.active = 0;
+            let buf = Surface::new(std::ptr::null_mut(), w, h);
+            a.paint(buf.dc);
+            let bmp: &Bitmap = unsafe { &*buf.dc };
+            // UI benar-benar tergambar: banyak warna berbeda, bukan satu warna polos.
+            let unik = bmp.px.iter().collect::<std::collections::HashSet<_>>().len();
+            assert!(unik > 8, "{nama} hanya punya {unik} warna");
+            if let Some(dir) = std::env::var_os("MADIFY_PRATINJAU") {
+                let f = std::path::Path::new(&dir).join(format!("ui-{nama}.png"));
+                bmp.save_png(&f).unwrap();
+                println!("{}", f.display());
+            }
+        }
+        set_client_size(0, 0);
+    }

@@ -702,9 +702,25 @@ pub fn CallWindowProcW(
     0
 }
 
-/// Ambil persegi klien jendela; di sini persegi kosong.
+/// Ukuran klien yang dilaporkan `GetClientRect` di OS ini. Lapisan jendela Linux
+/// belum ada, jadi ukurannya diisi sendiri oleh pemanggil (misalnya test yang
+/// ingin melukis UI ke bitmap). Bawaannya nol, sama seperti sebelumnya.
+///
+/// Dipakai atomik, bukan `Cell`: `static` wajib `Sync`. Lebar dan tinggi dipadatkan
+/// ke satu `i64` supaya tidak perlu kunci saat dibaca dari beberapa thread.
+static CLIENT_SIZE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Isi ukuran klien yang akan dilaporkan `GetClientRect`.
+pub fn set_client_size(w: i32, h: i32) {
+    CLIENT_SIZE.store(((w as i64) << 32) | (h as u32 as i64), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Ambil persegi klien jendela. Di OS ini ukurannya datang dari `set_client_size`,
+/// karena tidak ada jendela sungguhan yang bisa diukur.
 pub fn GetClientRect(_h: HWND, r: &mut crate::plat::Rect) -> BOOL {
-    *r = crate::plat::Rect::default();
+    let packed = CLIENT_SIZE.load(std::sync::atomic::Ordering::Relaxed);
+    let (w, h) = ((packed >> 32) as i32, packed as u32 as i32);
+    *r = crate::plat::Rect { left: 0, top: 0, right: w, bottom: h };
     BOOL::TRUE
 }
 
