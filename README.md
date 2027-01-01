@@ -35,7 +35,7 @@ One repository, two build targets. Pick the OS with a flag; the output lands in 
 
 ```powershell
 .\build.ps1                 # native Windows build (default)
-.\build.ps1 -Target linux   # runs ./build.sh linux inside WSL
+.\build.ps1 -Target linux   # cross-build ELF via ./build.sh linux (needs rustup musl target)
 ```
 
 ```bash

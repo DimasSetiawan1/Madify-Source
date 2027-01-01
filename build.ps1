@@ -12,20 +12,19 @@ if ($Target -eq 'auto') {
   $Target = if ($env:OS -eq 'Windows_NT') { 'windows' } else { 'linux' }
 }
 
-# Build Linux dari Windows harus lewat WSL: butuh linker GNU dan pustaka sistem Linux.
+# Build Linux dari Windows: cukup rustup target musl + rust-lld bawaan (tidak perlu
+# WSL, tidak perlu linker GNU). build.sh yang mengurus detailnya, termasuk menjalankan
+# test lewat WSL kalau -Test dipakai.
 if ($Target -eq 'linux') {
-  $wsl = Get-Command wsl -ErrorAction SilentlyContinue
-  if (-not $wsl) { throw "Build linux butuh WSL. Pasang WSL lalu jalankan: ./build.sh linux" }
-  $here = (Get-Location).Path -replace '\\', '/'
-  # C:\project\madify -> /mnt/c/project/madify
-  $wslPath = '/mnt/' + $here.Substring(0, 1).ToLower() + $here.Substring(2)
-  $testArg = if ($Test) { ' -t' } else { '' }
-  # Cek prasyarat lebih dulu supaya pesan galatnya jelas, bukan "cargo: command not found".
-  & wsl bash -lc "command -v cargo >/dev/null" 2>&1 | Out-Null
-  if ($LASTEXITCODE) {
-    throw "WSL belum punya Rust. Jalankan di dalam WSL: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh && sudo apt install -y libgtk-3-dev libwebkit2gtk-4.1-dev"
+  $bash = Get-Command bash -ErrorAction SilentlyContinue
+  if (-not $bash) {
+    throw "Build linux butuh bash (git-bash/MSYS). Alternatif: jalankan ./build.sh linux di Linux."
   }
-  & wsl bash -lc "cd '$wslPath' && ./build.sh linux$testArg"
+  # Argumen dikirim sebagai array: string ' -t' akan diteruskan sebagai SATU argumen
+  # berspasi dan ditolak build.sh ("argumen tidak dikenal:  -t").
+  $buildArgs = @('linux')
+  if ($Test) { $buildArgs += '-t' }
+  & bash ./build.sh @buildArgs
   if ($LASTEXITCODE) { throw "build.sh linux gagal (exit $LASTEXITCODE)" }
   return
 }
