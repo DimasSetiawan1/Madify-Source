@@ -336,3 +336,48 @@ impl App {
         self.pill(c, rect(l + iw - bw, by, bw, s(40)), "", label, Hit::Intro(0), true);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{bounce, ease};
+
+    /// Kurva `ease` (cubic-out): mulai di 0, selesai di 1, dan tidak pernah
+    /// mundur. Nilai di luar 0..1 dijepit supaya animasi tidak melewati batas.
+    #[test]
+    fn ease_mulai_nol_selesai_satu() {
+        assert_eq!(ease(0.0), 0.0);
+        assert_eq!(ease(1.0), 1.0);
+        assert_eq!(ease(-1.0), 0.0, "nilai negatif dijepit ke 0");
+        assert_eq!(ease(5.0), 1.0, "nilai di atas 1 dijepit ke 1");
+        // Monoton naik dan berada di antara 0 dan 1.
+        let mut lalu = 0.0;
+        for i in 0..=100 {
+            let t = i as f32 / 100.0;
+            let v = ease(t);
+            assert!((0.0..=1.0).contains(&v), "t={t}: {v} keluar 0..1");
+            assert!(v >= lalu, "t={t}: {v} lebih kecil dari {lalu}");
+            lalu = v;
+        }
+        // cubic-out: di tengah jalan sudah lebih dari setengah.
+        assert!(ease(0.5) > 0.5, "ease(0.5) harus > 0.5, dapat {}", ease(0.5));
+    }
+
+    /// `bounce`: mulai 0, melewati 1 di tengah (itu efek "pantul"), lalu
+    /// kembali tepat 1 di akhir. Nilai di luar 0..1 dijepit.
+    #[test]
+    fn bounce_melampaui_satu_lalu_kembali() {
+        assert_eq!(bounce(0.0), 0.0);
+        assert_eq!(bounce(1.0), 1.0);
+        assert_eq!(bounce(-2.0), 0.0, "nilai negatif dijepit");
+        assert_eq!(bounce(9.0), 1.0, "nilai di atas 1 dijepit");
+        // Ada titik yang melampaui 1 (efek pantul), tapi tidak keterlaluan.
+        let puncak = (0..=100).map(|i| bounce(i as f32 / 100.0)).fold(0.0f32, f32::max);
+        assert!(puncak > 1.0, "bounce harus melampaui 1, puncak {puncak}");
+        assert!(puncak < 1.5, "pantulan keterlaluan: {puncak}");
+        // Nilai tidak boleh negatif di sepanjang kurva.
+        for i in 0..=100 {
+            let t = i as f32 / 100.0;
+            assert!(bounce(t) >= 0.0, "t={t}: {}", bounce(t));
+        }
+    }
+}

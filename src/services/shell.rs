@@ -177,4 +177,51 @@ mod tests {
         assert_eq!(b.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["A", "b.id", "C"]);
         assert!(super::read(b"{}").is_none() && super::read(b"rusak").is_none());
     }
+
+    /// Di Linux/OS lain bookmark Chromium ada di `$HOME/.config/<vendor>/...`,
+    /// entah langsung di folder itu maupun di subfolder profil. `sources()` harus
+    /// menemukan keduanya, mengurutkan nama profil, dan menyebut nama browser
+    /// saja bila profilnya cuma satu.
+    #[cfg(not(windows))]
+    #[test]
+    fn sumber_bookmark_dari_profil_linux() {
+        // Folder HOME sendiri supaya tidak mengubah milik pengguna.
+        let id = format!("madify-uji-shell-{}", std::process::id());
+        let home = std::env::temp_dir().join(&id);
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let cfg = home.join(".config");
+
+        // Chrome: dua profil (Default dan Profile 1) -> namanya harus "Chrome (Default)"
+        // dan "Chrome (Profile 1)".
+        for prof in ["Default", "Profile 1"] {
+            let d = cfg.join("google-chrome").join(prof);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("Bookmarks"), b"{}").unwrap();
+        }
+        // Chromium: satu profil yang Bookmark-nya langsung di root folder vendor.
+        let d = cfg.join("chromium");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("Bookmarks"), b"{}").unwrap();
+
+        // Simpan HOME asli lalu ganti sementara.
+        let asli = std::env::var_os("HOME");
+        std::env::set_var("HOME", &home);
+        let hasil = super::sources();
+        match asli {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+
+        let nama: Vec<&str> = hasil.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(nama.contains(&"Chrome (Default)"), "dapat: {nama:?}");
+        assert!(nama.contains(&"Chrome (Profile 1)"), "dapat: {nama:?}");
+        assert!(nama.contains(&"Chromium"), "profil tunggal harus polos: {nama:?}");
+        // Browser yang folder-nya tidak ada tidak boleh muncul.
+        assert!(!nama.iter().any(|n| n.starts_with("Brave")), "dapat: {nama:?}");
+        // Berkas yang dikembalikan harus benar-benar berkas Bookmarks.
+        assert!(hasil.iter().all(|(_, p)| p.ends_with("Bookmarks") && p.is_file()));
+
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

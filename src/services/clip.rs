@@ -76,3 +76,34 @@ fn copy_unix(text: &str) -> bool {
         || kirim_stdin("xclip", &["-selection", "clipboard"], text)
         || kirim_stdin("xsel", &["--clipboard", "--input"], text)
 }
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::kirim_stdin;
+
+    /// Program yang tidak ada di PATH harus dikembalikan sebagai gagal,
+    /// bukan panik — supaya rantai `wl-copy || xclip || xsel` bisa lanjut.
+    #[test]
+    fn program_tidak_ada_dianggap_gagal() {
+        assert!(!kirim_stdin("madify-program-yang-tidak-pernah-ada", &[], "teks"));
+    }
+
+    /// Program yang membaca stdin sampai habis lalu keluar sukses -> true.
+    /// `cat` dipilih karena ada di mana-mana di Linux dan tidak butuh display.
+    #[test]
+    fn program_sukses_dianggap_berhasil() {
+        assert!(kirim_stdin("cat", &[], "halo papan klip"));
+    }
+
+    /// Program yang keluar dengan status gagal -> false, walau stdin tertulis.
+    #[test]
+    fn program_gagal_dianggap_gagal() {
+        assert!(!kirim_stdin("false", &[], "teks"));
+    }
+
+    /// Teks kosong tetap dikirim (stdin ditutup) dan `cat` tetap sukses.
+    #[test]
+    fn teks_kosong_tetap_berhasil() {
+        assert!(kirim_stdin("cat", &[], ""));
+    }
+}
