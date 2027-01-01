@@ -156,7 +156,12 @@ pub fn fit(s: &str, max_w: i32, scale: i32) -> String {
     out
 }
 
-/// Gambar satu baris teks. Karakter di luar ASCII diganti kotak kosong.
+/// Gambar satu baris teks. Karakter di luar ASCII diganti kotak berongga.
+///
+/// Kotak pengganti itu penting: seluruh ikon UI Madify memakai glyph font ikon
+/// (Unicode Private Use Area, mis. `\u{E790}`), yang tidak ada di tabel bitmap.
+/// Kalau karakter seperti itu dilewati begitu saja, semua ikon hilang tanpa jejak
+/// dan tata letaknya tampak rusak. Kotak berongga membuat posisinya tetap terlihat.
 ///
 /// `bold` menambah ketebalan dengan menggambar glyph dua kali, digeser 1 px:
 /// cukup untuk membedakan bobot pada layar tanpa hinting.
@@ -164,22 +169,42 @@ pub fn draw_text(b: &mut Bitmap, s: &str, x: i32, y: i32, scale: i32, argb: u32,
     let scale = scale.max(1);
     let mut cx = x;
     for ch in s.chars() {
-        if let Some(cols) = glyph(ch) {
-            for (col, bits) in cols.iter().enumerate() {
-                for row in 0..CELL_H {
-                    if bits & (1 << row) == 0 {
-                        continue;
-                    }
-                    let px = cx + col as i32 * scale;
-                    let py = y + row * scale;
-                    b.fill_rect(&Rect { left: px, top: py, right: px + scale, bottom: py + scale }, argb);
-                    if bold {
-                        b.fill_rect(&Rect { left: px + 1, top: py, right: px + 1 + scale, bottom: py + scale }, argb);
+        match glyph(ch) {
+            Some(cols) => {
+                for (col, bits) in cols.iter().enumerate() {
+                    for row in 0..CELL_H {
+                        if bits & (1 << row) == 0 {
+                            continue;
+                        }
+                        let px = cx + col as i32 * scale;
+                        let py = y + row * scale;
+                        b.fill_rect(&Rect { left: px, top: py, right: px + scale, bottom: py + scale }, argb);
+                        if bold {
+                            b.fill_rect(&Rect { left: px + 1, top: py, right: px + 1 + scale, bottom: py + scale }, argb);
+                        }
                     }
                 }
             }
+            None if ch == ' ' => {}
+            None => draw_missing(b, cx, y, scale, argb),
         }
         cx += CELL_W * scale;
+    }
+}
+
+/// Kotak berongga selebar 1 px sebagai pengganti karakter yang tidak punya glyph.
+fn draw_missing(b: &mut Bitmap, x: i32, y: i32, scale: i32, argb: u32) {
+    // Kotak di dalam sel glyph: 5 kolom x 7 baris, dengan margin 1 kolom di atas/bawah.
+    let (w, h) = (5 * scale, 5 * scale);
+    let top = y + scale;
+    let bars = [
+        (x, top, w, scale),
+        (x, top + h - scale, w, scale),
+        (x, top, scale, h),
+        (x + w - scale, top, scale, h),
+    ];
+    for (left, top, rw, rh) in bars {
+        b.fill_rect(&Rect { left, top, right: left + rw, bottom: top + rh }, argb);
     }
 }
 
@@ -237,6 +262,31 @@ mod tests {
         let mut b = bitmap(60, 20);
         draw_text(&mut b, "aé漢z", 1, 1, 1, 0xffff_ffff, false);
         assert!(lit(&b) > 0, "karakter ASCII di sekitarnya tetap tergambar");
+    }
+
+    /// Ikon UI memakai glyph font ikon (Private Use Area). Tanpa kotak pengganti,
+    /// karakter itu tidak menggambar apa pun dan semua ikon hilang tanpa jejak.
+    #[test]
+    fn glyph_ikon_digambar_sebagai_kotak_pengganti() {
+        let mut b = bitmap(40, 20);
+        // \u{E790} adalah ikon "tampilan" yang dipakai di sidebar pengaturan.
+        draw_text(&mut b, "\u{E790}", 1, 1, 1, 0xffff_ffff, false);
+        assert!(lit(&b) > 0, "ikon harus tetap menghasilkan piksel");
+        // Kotaknya berongga: bagian tengah tidak terisi.
+        assert_eq!(b.get(3, 4), 0, "tengah kotak harus kosong");
+        // Keempat sisinya terisi.
+        assert_ne!(b.get(1, 2), 0, "sisi atas harus terisi");
+        assert_ne!(b.get(1, 6), 0, "sisi bawah harus terisi");
+        assert_ne!(b.get(1, 4), 0, "sisi kiri harus terisi");
+        assert_ne!(b.get(5, 4), 0, "sisi kanan harus terisi");
+    }
+
+    /// Spasi tetap tidak menggambar apa pun, termasuk kotak pengganti.
+    #[test]
+    fn spasi_tetap_kosong_walau_ada_kotak_pengganti() {
+        let mut b = bitmap(40, 20);
+        draw_text(&mut b, " ", 1, 1, 1, 0xffff_ffff, false);
+        assert_eq!(lit(&b), 0, "spasi tidak boleh jadi kotak");
     }
 
     #[test]
