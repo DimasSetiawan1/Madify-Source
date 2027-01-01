@@ -171,10 +171,18 @@ pub struct Image {
 }
 
 impl Image {
-    /// Belum ada dekoder gambar, jadi hanya format mentah `.rgba` yang dikenali:
-    /// 8 byte pertama lebar dan tinggi (`u32` little-endian), sisanya piksel ARGB.
+    /// Baca gambar dari berkas.
+    ///
+    /// PNG dipakai semua aset Madify (logo, ikon, wallpaper), jadi dekodernya ada
+    /// di `gfx::soft_png` — di OS ini belum ada pustaka gambar. Format mentah
+    /// `.rgba` (8 byte pertama lebar/tinggi, sisanya piksel ARGB) tetap didukung
+    /// karena dipakai berkas data lama.
     pub fn from_file(path: &std::path::Path) -> Option<Self> {
         let data = std::fs::read(path).ok()?;
+        if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            let p = super::soft_png::decode(&data)?;
+            return Some(Self { w: p.w, h: p.h, px: p.px });
+        }
         if path.extension()?.to_str()? != "rgba" || data.len() < 8 {
             return None;
         }

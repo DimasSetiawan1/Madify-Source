@@ -18,6 +18,12 @@ pub mod soft_raster;
 #[cfg_attr(windows, allow(dead_code))]
 pub mod soft_font;
 
+/// Dekoder PNG minimal untuk backend non-Windows: aset Madify berbentuk PNG,
+/// sedangkan di OS lain belum ada pustaka gambar.
+#[cfg(any(not(windows), test))]
+#[cfg_attr(windows, allow(dead_code))]
+pub mod soft_png;
+
 #[cfg(windows)]
 #[path = "gfx/win32.rs"]
 mod backend;
