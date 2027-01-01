@@ -443,7 +443,7 @@
         assert_eq!(w.bottom, f.bottom);
     }
 
-    /// Lukis UI asli (beranda dan pengaturan) memakai backend gambar non-Windows.
+    /// Lukis semua halaman internal Madify memakai backend gambar non-Windows.
     /// Tujuannya memastikan lapisan UI yang ditulis untuk GDI benar-benar jalan di
     /// backend kedua, bukan hanya diuji lewat layar tiruan di rasterizer.
     /// Jalankan dengan MADIFY_PRATINJAU=folder untuk menyimpan hasilnya sebagai PNG.
@@ -453,19 +453,24 @@
         use crate::gfx::soft_raster::Bitmap;
         use crate::plat::win::set_client_size;
         let (w, h) = (900, 620);
-        for (url, nama) in [("madify://home", "beranda"), ("madify://settings", "pengaturan")] {
+        // Setiap halaman internal harus bisa dilukis tanpa panik dan menghasilkan
+        // banyak warna (bukan satu warna polos karena ada bagian yang gagal digambar).
+        for (page, url, judul) in Page::INTERNAL {
+            let nama = url.trim_start_matches("madify://");
             // Ukuran klien diisi sendiri: di OS ini tidak ada jendela sungguhan.
             set_client_size(w, h);
             let mut a = app();
             a.private = true;
             a.add_tab(url, "");
             a.active = 0;
+            // `Page` sengaja tidak `Debug`, jadi dibandingkan dengan `assert!`.
+            assert!(a.tabs[0].page == page, "{url} dipetakan ke halaman lain");
             let buf = Surface::new(std::ptr::null_mut(), w, h);
             a.paint(buf.dc);
             let bmp: &Bitmap = unsafe { &*buf.dc };
-            // UI benar-benar tergambar: banyak warna berbeda, bukan satu warna polos.
+            assert_eq!((bmp.w, bmp.h), (w, h));
             let unik = bmp.px.iter().collect::<std::collections::HashSet<_>>().len();
-            assert!(unik > 8, "{nama} hanya punya {unik} warna");
+            assert!(unik > 8, "{judul} ({url}) hanya punya {unik} warna");
             if let Some(dir) = std::env::var_os("MADIFY_PRATINJAU") {
                 // Folder pratinjau dibuat sendiri supaya test tetap jalan di mesin bersih.
                 let dir = std::path::Path::new(&dir);
