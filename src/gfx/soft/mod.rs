@@ -29,6 +29,17 @@ pub fn cr(rgb: u32) -> crate::plat::win::COLORREF {
     crate::plat::win::COLORREF(rgb)
 }
 
+/// Campur dua warna RGB (`0x00RRGGBB`) dengan bobot `t` (0 = `a`, 1 = `b`).
+///
+/// Meniru `mix` di backend GDI+ (`win32_paint.rs`) yang dipakai ikon tombol jendela:
+/// ikon close memutih saat hover. Tanpa helper ini warna hover akan berbeda
+/// antara Windows dan OS lain.
+fn mix_rgb(a: u32, b: u32, t: f32) -> u32 {
+    let t = t.clamp(0.0, 1.0);
+    let f = |sh: u32| ((a >> sh & 0xff) as f32 + ((b >> sh & 0xff) as f32 - (a >> sh & 0xff) as f32) * t) as u32;
+    f(16) << 16 | f(8) << 8 | f(0)
+}
+
 /// Tidak ada inisialisasi global yang dibutuhkan (GDI+ butuh ini, kita tidak).
 pub fn startup() {}
 
@@ -503,6 +514,11 @@ impl Canvas {
     }
 
     /// Ikon tombol jendela (minimize, maximize/restore, close).
+    ///
+    /// Geometri dan warnanya disamakan dengan backend GDI+ (`win32_paint.rs`):
+    /// tebal garis 1 px, ikon close memutih saat hover, dan glyph restore memakai
+    /// kotak belakang yang digeser `d * 0.5`. Kalau berbeda, tombol jendela di Linux
+    /// tidak akan tampak seperti di Windows.
     pub fn winglyph(&self, r: &Rect, glyph: u32, hover: f32, fg: u32, hover_bg: u32, radius: i32) {
         if hover > 0.0 {
             let a = (hover.clamp(0.0, 1.0) * 255.0) as u8;
@@ -510,24 +526,37 @@ impl Canvas {
         }
         let (cx, cy) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
         let d = height(r) as f32 * 0.16;
-        let t = if height(r) > 24 { 2.0 } else { 1.0 };
-        let col = fg | 0xff00_0000;
+        // Close memutih saat hover; glyph lain tetap.
+        let col = if glyph == 0 { mix_rgb(fg, 0xffffff, hover) } else { fg } | 0xff00_0000;
         match glyph {
-            1 => self.bm().polyline(&[(cx - d, cy), (cx + d, cy)], t, col),
+            1 => self.bm().polyline(&[(cx - d, cy), (cx + d, cy)], 1.0, col),
             2 => {
                 let b = [(cx - d, cy - d), (cx + d, cy - d), (cx + d, cy + d), (cx - d, cy + d), (cx - d, cy - d)];
-                self.bm().polyline(&b, t, col);
+                self.bm().polyline(&b, 1.0, col);
             }
             3 => {
-                // restore: dua kotak bertumpuk
-                let o = [(cx - d + 1.5, cy - d - 1.5), (cx + d + 1.5, cy - d - 1.5), (cx + d + 1.5, cy + d - 1.5)];
-                self.bm().polyline(&o, t, col);
-                let b = [(cx - d - 1.5, cy - d + 1.5), (cx + d - 1.5, cy - d + 1.5), (cx + d - 1.5, cy + d + 1.5), (cx - d - 1.5, cy + d + 1.5)];
-                self.bm().polyline(&[(cx - d - 1.5, cy + d + 1.5), b[0], b[1], b[2], b[3], (cx - d - 1.5, cy + d + 1.5)], t, col);
+                // Dua kotak bertumpuk: kotak belakang (kiri atas) dan kotak depan.
+                let (o, q) = (d * 0.5, d);
+                self.bm().polyline(
+                    &[(cx - q + o, cy - q), (cx + q, cy - q), (cx + q, cy + q - o)],
+                    1.0,
+                    col,
+                );
+                self.bm().polyline(
+                    &[
+                        (cx - q + o, cy - q + o),
+                        (cx - q + o, cy + q),
+                        (cx + q, cy + q),
+                        (cx + q, cy - q + o),
+                        (cx - q + o, cy - q + o),
+                    ],
+                    1.0,
+                    col,
+                );
             }
             _ => {
-                self.bm().polyline(&[(cx - d, cy - d), (cx + d, cy + d)], t, col);
-                self.bm().polyline(&[(cx + d, cy - d), (cx - d, cy + d)], t, col);
+                self.bm().polyline(&[(cx - d, cy - d), (cx + d, cy + d)], 1.0, col);
+                self.bm().polyline(&[(cx + d, cy - d), (cx - d, cy + d)], 1.0, col);
             }
         }
     }
@@ -726,5 +755,40 @@ mod tests {
         assert_eq!(bmp.get(0, 0), 0x0080_8080, "alfa harus dicampur dengan latar");
         // Piksel transparan penuh tidak mengubah latar.
         assert_eq!(bmp.get(1, 0), 0x0000_0000, "alfa nol harus tetap latar");
+    }
+
+    /// Ikon tombol jendela harus sama dengan backend GDI+: ikon close memutih saat
+    /// hover, glyph lain tetap. Kalau berbeda, tombol jendela di Linux tidak
+    /// berperilaku seperti di Windows.
+    ///
+    /// Dibandingkan lewat kecerahan tertinggi, bukan warna persis: garis 1 px
+    /// terkena anti-aliasing, jadi pikselnya campuran dan tidak pernah sama persis
+    /// dengan warna yang diminta.
+    #[test]
+    fn winglyph_close_memutih_saat_hover() {
+        let gambar = |glyph: u32, hover: f32| {
+            let sf = Surface::new(std::ptr::null_mut(), 24, 24);
+            Canvas::new(sf.dc).fill(&rect(0, 0, 24, 24), 0x000000);
+            Canvas::new(sf.dc).winglyph(&rect(0, 0, 24, 24), glyph, hover, 0x808080, 0x000000, 6);
+            let bmp = unsafe { &*sf.dc };
+            bmp.px.clone()
+        };
+        // Kecerahan tertinggi dari piksel yang bukan latar hitam.
+        let terang = |px: &[u32]| {
+            px.iter()
+                .filter(|v| **v & 0x00ff_ffff != 0)
+                .map(|v| (*v >> 16 & 0xff).max(*v >> 8 & 0xff).max(*v & 0xff))
+                .max()
+                .unwrap_or(0)
+        };
+        let close = terang(&gambar(0, 1.0));
+        let min = terang(&gambar(1, 1.0));
+        let min_tanpa_hover = terang(&gambar(1, 0.0));
+        // Close saat hover harus lebih terang daripada abu-abu 0x80 dasarnya.
+        assert!(close > 0x80, "ikon close harus memutih saat hover, dapat {close:#04x}");
+        // Glyph lain tidak ikut memutih: tetap di sekitar 0x80.
+        assert!(min <= 0x80, "minimize tidak boleh memutih, dapat {min:#04x}");
+        // Tanpa hover pun glyph sudah tergambar (ada piksel terang).
+        assert!(min_tanpa_hover > 0, "glyph harus tergambar walau tanpa hover");
     }
 }
