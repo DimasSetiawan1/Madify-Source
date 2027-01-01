@@ -359,15 +359,19 @@ impl Canvas {
     }
 
     /// Gambar penuh di dalam `r` (dipakai untuk wallpaper beranda).
+    ///
+    /// Alfa gambar ikut dihitung seperti `GdipDrawImageRectI`: piksel transparan
+    /// tidak boleh menjadi kotak opak. `put_cover` yang mengomposisikan alfa,
+    /// bukan `fill_rect` yang selalu memaksa `0xff`.
     pub fn image(&self, img: &Image, r: &Rect) {
+        if self.dc.is_null() {
+            return;
+        }
         for y in r.top..r.bottom {
             for x in r.left..r.right {
                 let sx = (x - r.left) as f32 / width(r).max(1) as f32 * img.w as f32;
                 let sy = (y - r.top) as f32 / height(r).max(1) as f32 * img.h as f32;
-                let v = img.sample(sx, sy);
-                if !self.dc.is_null() {
-                    self.bm().fill_rect(&rect(x, y, 1, 1), v);
-                }
+                self.bm().put_cover(x, y, img.sample(sx, sy), 1.0);
             }
         }
     }
@@ -399,13 +403,16 @@ impl Canvas {
 
     /// Gambar memenuhi area sambil menjaga rasio (crop tengah).
     pub fn cover(&self, img: &Image, w: i32, h: i32) {
+        if self.dc.is_null() {
+            return;
+        }
         let scale = (w as f32 / img.w as f32).max(h as f32 / img.h as f32);
         let (dw, dh) = (img.w as f32 * scale, img.h as f32 * scale);
         let (ox, oy) = ((w as f32 - dw) / 2.0, (h as f32 - dh) / 2.0);
         for y in 0..h {
             for x in 0..w {
                 let v = img.sample((x as f32 - ox) / scale, (y as f32 - oy) / scale);
-                self.bm().fill_rect(&rect(x, y, 1, 1), v);
+                self.bm().put_cover(x, y, v, 1.0);
             }
         }
     }
@@ -702,5 +709,22 @@ mod tests {
         let bmp = unsafe { &*dst.dc };
         assert_eq!(bmp.get(0, 0), 0x0012_3456, "isi ikon tersalin");
         assert_eq!(bmp.get(3, 3), 0x0010_1010, "warna kunci tidak menimpa latar");
+    }
+
+    /// `image` harus mengomposisikan alfa gambar seperti `GdipDrawImageRectI`.
+    /// Versi lama memakai `fill_rect` yang memaksa `0xff`, jadi bagian transparan
+    /// (misalnya pinggir logo PNG) menjadi kotak pekat.
+    #[test]
+    fn image_menghormati_alfa() {
+        // 2x1: piksel pertama putih alfa 0x80, kedua transparan penuh.
+        let img = Image { w: 2, h: 1, px: vec![0x80ff_ffff, 0x0000_0000] };
+        let sf = Surface::new(std::ptr::null_mut(), 2, 1);
+        Canvas::new(sf.dc).fill(&rect(0, 0, 2, 1), 0x000000);
+        Canvas::new(sf.dc).image(&img, &rect(0, 0, 2, 1));
+        let bmp = unsafe { &*sf.dc };
+        // Putih alfa 128 di atas hitam = abu-abu 128, bukan putih penuh.
+        assert_eq!(bmp.get(0, 0), 0x0080_8080, "alfa harus dicampur dengan latar");
+        // Piksel transparan penuh tidak mengubah latar.
+        assert_eq!(bmp.get(1, 0), 0x0000_0000, "alfa nol harus tetap latar");
     }
 }
