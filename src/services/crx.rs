@@ -471,4 +471,103 @@ mod tests {
         assert_eq!(offered("<app><updatecheck status=\"noupdate\"/></app>"), None);
         assert_eq!(page(&"../x.html".into()), "");
     }
+
+    /// Di Linux/OS lain ekstrak zip mengandalkan `unzip` atau `bsdtar` di PATH.
+    /// Berkas yang bukan zip harus dilaporkan gagal (bukan sukses palsu), dan
+    /// tujuan tidak boleh berisi sampah setengah jadi. ZIP buatan sendiri
+    /// (metode "stored", tanpa kompresi) dipakai supaya test tidak butuh zip crate.
+    #[cfg(not(windows))]
+    #[test]
+    fn buka_zip_menerima_zip_dan_menolak_berkas_rusak() {
+        let dir = std::env::temp_dir().join(format!("madify-uji-crx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Bukan zip: harus false, bukan panik.
+        let rusak = dir.join("rusak.crx");
+        std::fs::write(&rusak, b"ini bukan zip sama sekali").unwrap();
+        let tujuan = dir.join("keluar-rusak");
+        std::fs::create_dir_all(&tujuan).unwrap();
+        assert!(!super::buka_zip(&rusak, &tujuan).unwrap_or(false), "berkas rusak tidak boleh dianggap berhasil");
+
+        // Zip minimal berisi satu berkas "manifest.json" (metode stored).
+        let zip = dir.join("baik.zip");
+        std::fs::write(&zip, zip_stored("manifest.json", b"{\"name\":\"Uji\"}")).unwrap();
+        let tujuan2 = dir.join("keluar-baik");
+        std::fs::create_dir_all(&tujuan2).unwrap();
+        let ok = super::buka_zip(&zip, &tujuan2).unwrap_or(false);
+        // Bila `unzip`/`bsdtar` tidak terpasang, hasilnya false — tetap sah,
+        // jadi jangan gagal di mesin tanpa alat itu.
+        if ok {
+            assert!(tujuan2.join("manifest.json").is_file(), "zip berhasil tapi isinya tidak ada");
+            assert_eq!(std::fs::read(tujuan2.join("manifest.json")).unwrap(), b"{\"name\":\"Uji\"}");
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Bangun ZIP satu berkas dengan metode "stored" (0) + CRC32 sungguhan.
+    /// Cukup untuk menguji ekstraktor tanpa menambah dependency.
+    #[cfg(not(windows))]
+    fn zip_stored(name: &str, data: &[u8]) -> Vec<u8> {
+        fn crc32(b: &[u8]) -> u32 {
+            let mut crc = 0xffff_ffffu32;
+            for byte in b {
+                crc ^= *byte as u32;
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+                }
+            }
+            !crc
+        }
+        let mut out = Vec::new();
+        let crc = crc32(data);
+        let n = name.len() as u16;
+        // Local file header
+        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // versi
+        out.extend_from_slice(&0u16.to_le_bytes()); // flag
+        out.extend_from_slice(&0u16.to_le_bytes()); // metode: stored
+        out.extend_from_slice(&0u16.to_le_bytes()); // jam
+        out.extend_from_slice(&0u16.to_le_bytes()); // tanggal
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // panjang extra
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        let central = out.len();
+        // Central directory
+        out.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&n.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes()); // offset lokal
+        out.extend_from_slice(name.as_bytes());
+        let cd_len = out.len() - central;
+        // End of central directory
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&(cd_len as u32).to_le_bytes());
+        out.extend_from_slice(&(central as u32).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
 }
