@@ -482,3 +482,34 @@
         }
         set_client_size(0, 0);
     }
+
+    /// Dekoder PNG harus benar-benar dipakai jalur UI, bukan hanya lulus unit test:
+    /// wallpaper "file:" dimuat lewat `Image::from_file`, lalu dilukis `cover` ke
+    /// surface. Kalau dekoder menolak PNG, `wall` tetap kosong dan beranda memakai
+    /// wallpaper tema — jadi test ini memeriksa keduanya sekaligus.
+    #[cfg(not(windows))]
+    #[test]
+    pub(crate) fn wallpaper_png_dari_berkas_terpakai() {
+        use crate::gfx::soft_raster::Bitmap;
+        let dir = std::env::temp_dir().join(format!("madify-uji-wall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Logo sungguhan: PNG RGBA 512x512 dengan deflate dinamis, bukan buatan test.
+        let src: &[u8] = include_bytes!("../../assets/logo.png");
+        std::fs::write(dir.join("wall.png"), src).unwrap();
+
+        let (w, h) = (320, 200);
+        let mut a = app();
+        a.dir = dir.clone();
+        a.set.wallpaper = "file:wall.png".into();
+        a.wall = None;
+        let buf = Surface::new(std::ptr::null_mut(), w, h);
+        a.prepare_wall(buf.dc, w, h);
+
+        let (key, sf) = a.wall.as_ref().expect("wallpaper PNG gagal dimuat");
+        assert_eq!(key, "file:wall.png");
+        assert_eq!((sf.w, sf.h), (w, h));
+        let bmp: &Bitmap = unsafe { &*sf.dc };
+        let unik = bmp.px.iter().collect::<std::collections::HashSet<_>>().len();
+        assert!(unik > 8, "wallpaper hanya {unik} warna: gambarnya tidak terlukis");
+        std::fs::remove_dir_all(&dir).ok();
+    }
