@@ -467,7 +467,10 @@
             let unik = bmp.px.iter().collect::<std::collections::HashSet<_>>().len();
             assert!(unik > 8, "{nama} hanya punya {unik} warna");
             if let Some(dir) = std::env::var_os("MADIFY_PRATINJAU") {
-                let f = std::path::Path::new(&dir).join(format!("ui-{nama}.png"));
+                // Folder pratinjau dibuat sendiri supaya test tetap jalan di mesin bersih.
+                let dir = std::path::Path::new(&dir);
+                std::fs::create_dir_all(dir).unwrap();
+                let f = dir.join(format!("ui-{nama}.png"));
                 bmp.save_png(&f).unwrap();
                 println!("{}", f.display());
             }

@@ -134,6 +134,28 @@ pub fn width_of(s: &str, scale: i32) -> i32 {
     s.chars().count() as i32 * CELL_W * scale.max(1)
 }
 
+/// Pendekkan `s` supaya muat selebar `max_w`, dengan akhiran "..." — meniru
+/// `DT_END_ELLIPSIS` yang dipakai backend GDI. Tanpa ini teks panjang melimpah
+/// keluar kotaknya dan menimpa elemen lain.
+pub fn fit(s: &str, max_w: i32, scale: i32) -> String {
+    let scale = scale.max(1);
+    let cw = CELL_W * scale;
+    if max_w <= 0 {
+        return String::new();
+    }
+    if width_of(s, scale) <= max_w {
+        return s.to_string();
+    }
+    let muat = max_w / cw;
+    // Terlalu sempit bahkan untuk "...": potong apa adanya.
+    if muat <= 3 {
+        return s.chars().take(muat.max(0) as usize).collect();
+    }
+    let mut out: String = s.chars().take((muat - 3) as usize).collect();
+    out.push_str("...");
+    out
+}
+
 /// Gambar satu baris teks. Karakter di luar ASCII diganti kotak kosong.
 ///
 /// `bold` menambah ketebalan dengan menggambar glyph dua kali, digeser 1 px:
@@ -195,6 +217,19 @@ mod tests {
     fn teks_panjang_lebih_lebar() {
         assert!(width_of("Madify", 2) > width_of("Ma", 2));
         assert_eq!(width_of("abc", 1), 3 * CELL_W);
+    }
+
+    #[test]
+    fn teks_terlalu_panjang_dipotong_dengan_titik() {
+        // Muat 10 karakter pada skala 1 (lebar 60 px).
+        let pendek = fit("Madify", 60, 1);
+        assert_eq!(pendek, "Madify");
+        let panjang = fit("Madify Browser Ringan", 60, 1);
+        assert_eq!(panjang, "Madify ...");
+        assert!(width_of(&panjang, 1) <= 60, "hasil potong harus muat");
+        // Kotak sangat sempit: potong polos, tanpa "...".
+        assert_eq!(fit("Madify", 2 * CELL_W, 1), "Ma");
+        assert_eq!(fit("Madify", 0, 1), "");
     }
 
     #[test]

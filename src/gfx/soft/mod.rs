@@ -287,7 +287,10 @@ impl Canvas {
             return;
         }
         let scale = soft_font::scale_for(font.px);
-        let tw = soft_font::width_of(s, scale);
+        // Potong seperti `DT_END_ELLIPSIS` di GDI: teks yang lebih lebar dari kotaknya
+        // tidak boleh menimpa elemen lain.
+        let s = soft_font::fit(s, width(r), scale);
+        let tw = soft_font::width_of(&s, scale);
         let th = soft_font::CELL_H * scale;
         let x = match align {
             CENTER => r.left + (width(r) - tw) / 2,
@@ -295,7 +298,7 @@ impl Canvas {
             _ => r.left,
         };
         let y = r.top + (height(r) - th) / 2;
-        soft_font::draw_text(self.bm(), s, x, y, scale, rgb | 0xff00_0000, font.bold);
+        soft_font::draw_text(self.bm(), &s, x, y, scale, rgb | 0xff00_0000, font.bold);
     }
 
     /// Lebar teks menurut font bitmap.
