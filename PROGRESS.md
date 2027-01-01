@@ -95,7 +95,8 @@ Perbaikan yang sudah dilakukan pada backend ini:
 ### 2.5 Pengujian jalur layanan non-Windows (TDD, 2027-01-01)
 
 Lima jalur yang sebelumnya tidak punya test, sekarang dijaring (test ditulis
-dulu, dijalankan, lalu commit — commit `ddb2905`, `1789d39`, `6b21bd0`):
+dulu, dijalankan, lalu commit — commit `ddb2905`, `1789d39`, `6b21bd0`,
+`c8255bf`):
 
 | File | Test baru | Yang dijaga |
 | --- | --- | --- |
@@ -107,6 +108,14 @@ dulu, dijalankan, lalu commit — commit `ddb2905`, `1789d39`, `6b21bd0`):
 
 Total test bertambah dari 107 menjadi **116** di target Linux (Windows tak berubah
 karena semua test baru digate `#[cfg(not(windows))]`), dan dari 40 menjadi 46 di lib.
+
+Catatan: kelima jalur itu ternyata **sudah benar** — test-nya hijau pada percobaan
+pertama. Jadi ini *characterization test* (jaring pengaman regresi), bukan perbaikan
+bug. Jalur sukses `buka_zip` diverifikasi ulang dengan `unzip` tiruan di PATH karena
+WSL tidak punya `unzip`/`bsdtar`.
+
+Artefak repo terakhir: 36 commit lokal belum di-push (`origin/main..HEAD`), sesuai
+aturan `AGENTS.md` yang melarang `git push`.
 
 ---
 
