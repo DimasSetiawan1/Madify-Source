@@ -120,8 +120,48 @@ fn glyph(ch: char) -> Option<&'static [u8; 5]> {
     if (32..=126).contains(&code) {
         Some(&GLYPHS[(code - 32) as usize])
     } else {
-        None
+        icon(code)
     }
+}
+
+/// Bentuk ikon untuk glyph font ikon (Unicode Private Use Area) yang dipakai UI.
+///
+/// Di Windows ikon berasal dari font "Segoe MDL2 Assets"; di sini tidak ada font
+/// itu, jadi bentuknya digambar sendiri dari tabel bitmap yang sama. Hanya ikon
+/// yang benar-benar dipakai Madify yang dibuat — sisanya jatuh ke kotak pengganti,
+/// jadi tidak ada glyph yang hilang tanpa jejak.
+const ICONS: [(u32, [u8; 5]); 26] = [
+    (0xE710, [0x00, 0x04, 0x1F, 0x04, 0x00]), // tambah (+)
+    (0xE711, [0x11, 0x0A, 0x04, 0x0A, 0x11]), // batal / tutup (x)
+    (0xE713, [0x04, 0x0E, 0x15, 0x0E, 0x04]), // pengaturan (roda gigi)
+    (0xE721, [0x0E, 0x11, 0x11, 0x19, 0x18]), // mesin pencari (kaca pembesar)
+    (0xE72C, [0x0E, 0x11, 0x11, 0x01, 0x03]), // muat ulang (busur)
+    (0xE734, [0x14, 0x12, 0x09, 0x12, 0x14]), // bintang kosong (bookmark)
+    (0xE735, [0x14, 0x1E, 0x1B, 0x1E, 0x14]), // bintang penuh
+    (0xE73E, [0x10, 0x08, 0x04, 0x03, 0x01]), // centang
+    (0xE74D, [0x1E, 0x1D, 0x1D, 0x1D, 0x1E]), // tempat sampah (hapus semua)
+    (0xE74F, [0x04, 0x0E, 0x1F, 0x11, 0x0A]), // suara dibisukan
+    (0xE767, [0x04, 0x0E, 0x1F, 0x04, 0x0A]), // suara menyala
+    (0xE768, [0x1F, 0x0F, 0x07, 0x03, 0x01]), // lanjut (play)
+    (0xE769, [0x00, 0x1F, 0x00, 0x1F, 0x00]), // jeda (pause)
+    (0xE774, [0x0E, 0x11, 0x1D, 0x11, 0x0E]), // globe (DNS)
+    (0xE790, [0x0E, 0x11, 0x15, 0x11, 0x0E]), // tampilan (palet)
+    (0xE7F8, [0x1F, 0x11, 0x15, 0x11, 0x1F]), // sistem (kotak berisi)
+    (0xE81C, [0x0E, 0x11, 0x1D, 0x11, 0x0E]), // riwayat (jam)
+    (0xE896, [0x10, 0x19, 0x1F, 0x19, 0x10]), // unduhan (panah ke bawah)
+    (0xE8A7, [0x1C, 0x0C, 0x06, 0x03, 0x01]), // buka (panah keluar)
+    (0xE8B7, [0x0E, 0x11, 0x11, 0x11, 0x0E]), // folder
+    (0xE8BB, [0x11, 0x0A, 0x04, 0x0A, 0x11]), // tutup (x)
+    (0xE921, [0x10, 0x10, 0x10, 0x10, 0x00]), // perkecil (garis bawah)
+    (0xE922, [0x1F, 0x11, 0x11, 0x11, 0x1F]), // perbesar (kotak)
+    (0xE950, [0x0E, 0x1F, 0x1B, 0x1F, 0x0E]), // memori (chip)
+    (0xEA18, [0x0E, 0x0F, 0x1F, 0x0F, 0x0E]), // perisai (privasi)
+    (0xEA86, [0x0E, 0x0E, 0x1F, 0x0E, 0x0E]), // ekstensi (keping)
+];
+
+/// Cari bentuk ikon menurut kode glyph.
+fn icon(code: u32) -> Option<&'static [u8; 5]> {
+    ICONS.iter().find(|(c, _)| *c == code).map(|(_, g)| g)
 }
 
 /// Skala vertikal: tinggi glyph mendekati `px`.
@@ -298,14 +338,41 @@ mod tests {
         assert!(lit(&b) > 0, "karakter ASCII di sekitarnya tetap tergambar");
     }
 
-    /// Ikon UI memakai glyph font ikon (Private Use Area). Tanpa kotak pengganti,
-    /// karakter itu tidak menggambar apa pun dan semua ikon hilang tanpa jejak.
+    /// Ikon UI memakai glyph font ikon (Private Use Area). Glyph yang dipakai
+    /// Madify punya bentuk nyata (bukan kotak), jadi ikon benar-benar terlihat.
     #[test]
-    fn glyph_ikon_digambar_sebagai_kotak_pengganti() {
+    fn ikon_yang_dipakai_punya_bentuk_sendiri() {
+        // Semua ikon di tabel harus menghasilkan piksel saat digambar.
+        for (code, _) in ICONS {
+            let mut b = bitmap(40, 20);
+            let s = char::from_u32(code).expect("kode ikon harus valid");
+            draw_text(&mut b, &s.to_string(), 1, 1, 1, 1, 0xffff_ffff, false);
+            assert!(lit(&b) > 0, "ikon {code:#06x} tidak menggambar apa pun");
+        }
+        // Bintang kosong dan bintang penuh harus beda bentuk (dipakai bookmark).
+        let mut kosong = bitmap(40, 20);
+        draw_text(&mut kosong, "\u{E734}", 1, 1, 1, 1, 0xffff_ffff, false);
+        let mut penuh = bitmap(40, 20);
+        draw_text(&mut penuh, "\u{E735}", 1, 1, 1, 1, 0xffff_ffff, false);
+        assert!(lit(&penuh) > lit(&kosong), "bintang penuh harus lebih padat");
+        // Beberapa ikon berbeda harus menghasilkan bentuk berbeda.
+        let bentuk = |s: &str| {
+            let mut b = bitmap(20, 20);
+            draw_text(&mut b, s, 1, 1, 1, 1, 0xffff_ffff, false);
+            b.px
+        };
+        assert_ne!(bentuk("\u{E710}"), bentuk("\u{E711}"), "tambah dan batal harus beda");
+        assert_ne!(bentuk("\u{E768}"), bentuk("\u{E769}"), "play dan pause harus beda");
+    }
+
+    /// Glyph PUA yang belum punya bentuk khusus tetap tampil sebagai kotak berongga,
+    /// supaya tidak ada ikon yang hilang tanpa jejak.
+    #[test]
+    fn glyph_ikon_tak_dikenal_jadi_kotak_pengganti() {
         let mut b = bitmap(40, 20);
-        // \u{E790} adalah ikon "tampilan" yang dipakai di sidebar pengaturan.
-        draw_text(&mut b, "\u{E790}", 1, 1, 1, 1, 0xffff_ffff, false);
-        assert!(lit(&b) > 0, "ikon harus tetap menghasilkan piksel");
+        // \u{F2B7} dipakai UI tetapi belum dibuatkan bentuknya.
+        draw_text(&mut b, "\u{F2B7}", 1, 1, 1, 1, 0xffff_ffff, false);
+        assert!(lit(&b) > 0, "glyph tak dikenal harus tetap menghasilkan piksel");
         // Kotaknya berongga: bagian tengah tidak terisi.
         assert_eq!(b.get(3, 4), 0, "tengah kotak harus kosong");
         // Keempat sisinya terisi.
