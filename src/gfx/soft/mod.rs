@@ -350,9 +350,29 @@ impl Canvas {
         }
     }
 
-    /// Sama seperti `image`; sudut bulat belum dipotong di backend ini.
-    pub fn image_round(&self, img: &Image, r: &Rect, _radius: i32) {
-        self.image(img, r);
+    /// Sama seperti `image`, tapi dipotong sudut bulat seperti `GdipSetClipPath` di
+    /// Windows. Ikon tab, avatar akun, dan thumbnail memakai ini, jadi tanpa
+    /// pemotongan bentuknya terlihat kotak di OS non-Windows.
+    pub fn image_round(&self, img: &Image, r: &Rect, radius: i32) {
+        if radius <= 0 {
+            self.image(img, r);
+            return;
+        }
+        if self.dc.is_null() {
+            return;
+        }
+        let b = self.bm();
+        for y in r.top..r.bottom {
+            for x in r.left..r.right {
+                let cover = super::soft_raster::round_coverage(r, radius, x, y);
+                if cover <= 0.0 {
+                    continue;
+                }
+                let sx = (x - r.left) as f32 / width(r).max(1) as f32 * img.w as f32;
+                let sy = (y - r.top) as f32 / height(r).max(1) as f32 * img.h as f32;
+                b.put_cover(x, y, img.sample(sx, sy), cover);
+            }
+        }
     }
 
     /// Gambar memenuhi area sambil menjaga rasio (crop tengah).
@@ -583,4 +603,46 @@ fn wrap(s: &str, w: i32, adv: i32) -> Vec<String> {
         out.push(String::new());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plat::rect;
+
+    /// Gambar putih polos: memudahkan melihat bentuk potongannya.
+    /// Alfanya wajib `0xff` — `blend` memperlakukan alfa 0 sebagai transparan penuh.
+    fn putih(w: i32, h: i32) -> Image {
+        Image { w, h, px: vec![0xffff_ffff; (w * h) as usize] }
+    }
+
+    /// `image_round` harus benar-benar memotong sudut seperti `GdipSetClipPath` di
+    /// Windows. Tanpa pemotongan, ikon tab dan avatar akun tampil kotak.
+    #[test]
+    fn image_round_memotong_sudut() {
+        let sf = Surface::new(std::ptr::null_mut(), 40, 40);
+        let c = Canvas::new(sf.dc);
+        c.fill(&rect(0, 0, 40, 40), 0x101010);
+        c.image_round(&putih(8, 8), &rect(0, 0, 40, 40), 12);
+        let bmp = unsafe { &*sf.dc };
+        // Pojok di luar radius tetap berwarna latar.
+        assert_eq!(bmp.get(0, 0), 0x0010_1010, "sudut kiri-atas harus terpotong");
+        assert_eq!(bmp.get(39, 0), 0x0010_1010, "sudut kanan-atas harus terpotong");
+        assert_eq!(bmp.get(0, 39), 0x0010_1010, "sudut kiri-bawah harus terpotong");
+        // Bagian tengah tergambar penuh.
+        assert_eq!(bmp.get(20, 20), 0x00ff_ffff, "tengah harus tergambar");
+        // Tepi tengah (bukan sudut) juga tergambar: potongan hanya di sudut.
+        assert_eq!(bmp.get(20, 0), 0x00ff_ffff, "tepi atas bagian tengah tetap ada");
+    }
+
+    /// Radius nol berarti tidak ada pemotongan: sama dengan `image` biasa.
+    #[test]
+    fn image_round_radius_nol_menggambar_penuh() {
+        let sf = Surface::new(std::ptr::null_mut(), 20, 20);
+        let c = Canvas::new(sf.dc);
+        c.fill(&rect(0, 0, 20, 20), 0x101010);
+        c.image_round(&putih(4, 4), &rect(0, 0, 20, 20), 0);
+        let bmp = unsafe { &*sf.dc };
+        assert_eq!(bmp.get(0, 0), 0x00ff_ffff, "radius nol: pojok tetap tergambar");
+    }
 }

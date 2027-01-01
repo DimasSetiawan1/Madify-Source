@@ -114,6 +114,12 @@ impl Bitmap {
         self.px[i] = blend(self.px[i], src, cover);
     }
 
+    /// Campur satu piksel dengan cakupan tertentu (`0..=1`). Dipakai saat menggambar
+    /// gambar yang dipotong bentuk, misalnya sudut bulat.
+    pub fn put_cover(&mut self, x: i32, y: i32, src: u32, cover: f32) {
+        self.put(x, y, src, cover);
+    }
+
     /// Potong `r` ke batas buffer.
     fn clip(&self, r: &Rect) -> Rect {
         Rect {
@@ -555,6 +561,12 @@ fn adler32(data: &[u8]) -> u32 {
 /// Cakupan piksel `(x, y)` oleh kotak bersudut bulat `r`.
 ///
 /// Dipakai untuk menghitung bingkai: cakupan luar dikurangi cakupan lubang.
+/// Juga dipakai backend gambar untuk memotong gambar dengan sudut bulat, supaya
+/// hasilnya sama dengan `GdipSetClipPath` di Windows.
+pub fn round_coverage(r: &Rect, radius: i32, x: i32, y: i32) -> f32 {
+    coverage_at(r, radius.max(0) as f32, x, y)
+}
+
 fn coverage_at(r: &Rect, radius: f32, x: i32, y: i32) -> f32 {
     let (x0, x1) = (r.left as f32, r.right as f32);
     let (y0, y1) = (r.top as f32, r.bottom as f32);
