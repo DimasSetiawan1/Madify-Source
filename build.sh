@@ -87,7 +87,43 @@ fi
 mkdir -p dist
 if [ "$TEST" -eq 1 ]; then
     echo "== test ($TARGET) =="
-    cargo test "${BUILD_ARGS[@]}"
+    if [ "$TARGET" = "$HOST" ]; then
+        cargo test "${BUILD_ARGS[@]}"
+    else
+        # Cross-build: `cargo test` tidak bisa menjalankan ELF Linux di Windows
+        # ("%1 is not a valid Win32 application"). Kompilasi dulu test-nya, lalu
+        # jalankan tiap biner test lewat WSL. Tiap biner dicetak oleh `--no-run`;
+        # baris "Executable ..." memberi jalur Windows yang dikonversi ke /mnt/<drive>/.
+        LOG=$(mktemp)
+        cargo test "${BUILD_ARGS[@]}" --no-run 2>&1 | tee "$LOG"
+        if ! command -v wsl >/dev/null 2>&1; then
+            echo "Test hasil cross-build hanya bisa dijalankan di Linux; install WSL atau jalankan ./build.sh di Linux." >&2
+            rm -f "$LOG"
+            exit 1
+        fi
+        RAN=0
+        # Daftar biner dibaca dulu ke berkas: `wsl` ikut membaca stdin, jadi kalau
+        # daftarnya dialirkan lewat pipe/process substitution, entri berikutnya
+        # hilang dan hanya biner pertama yang benar-benar dijalankan.
+        sed -n 's/^ *Executable .*(\(.*\))$/\1/p' "$LOG" | tr '\\' '/' > "$LOG.bins"
+        while IFS= read -r exe; do
+            # Jalurnya bisa absolut (E:\..) atau relatif (target\..); samakan dulu
+            # ke absolut, baru ubah ke gaya WSL (/mnt/e/..).
+            case "$exe" in
+                [A-Za-z]:*) abs="$exe" ;;
+                *) abs="$HERE\\$exe" ;;
+            esac
+            drive=$(printf '%s' "$abs" | cut -c1 | tr 'A-Z' 'a-z')
+            rest=$(printf '%s' "$abs" | cut -c3- | tr '\\' '/')
+            wsl -d "${MADIFY_WSL_DISTRO:-Debian}" -- "/mnt/$drive$rest" < /dev/null || { rm -f "$LOG" "$LOG.bins"; exit 1; }
+            RAN=$((RAN + 1))
+        done < "$LOG.bins"
+        rm -f "$LOG" "$LOG.bins"
+        if [ "$RAN" -eq 0 ]; then
+            echo "Tidak ada biner test yang ditemukan; test tidak benar-benar dijalankan." >&2
+            exit 1
+        fi
+    fi
 fi
 
 echo "== build ($TARGET) =="
