@@ -22,8 +22,8 @@ Angka test terakhir (keduanya lulus semua):
 
 | Target | Test lib | Test bin |
 | --- | --- | --- |
-| Windows | 40 | 106 |
-| Linux musl | 46 | 107 |
+| Windows | 40 | 108 |
+| Linux musl | 46 | 116 |
 
 Artefak di `dist/` (git-ignored, dibuat ulang lewat `build.sh`/`build.ps1`):
 
@@ -91,6 +91,22 @@ Perbaikan yang sudah dilakukan pada backend ini:
 - Gate kedua target hijau: 0 error, 0 warning (termasuk profil test).
 - Render terakhir diverifikasi: label sidebar (lebar 36–83 px dari batas 152 px),
   judul hero (berakhir x=815 dari batas 873) — tidak ada yang terpotong.
+
+### 2.5 Pengujian jalur layanan non-Windows (TDD, 2027-01-01)
+
+Lima jalur yang sebelumnya tidak punya test, sekarang dijaring (test ditulis
+dulu, dijalankan, lalu commit — commit `ddb2905`, `1789d39`, `6b21bd0`):
+
+| File | Test baru | Yang dijaga |
+| --- | --- | --- |
+| `services/shell.rs` | `sumber_bookmark_dari_profil_linux` | Deteksi profil Chrome/Chromium/Edge/Brave/Vivaldi/Opera di `$HOME/.config/<vendor>`, penamaan profil tunggal vs ganda |
+| `services/intro.rs` | `ease_mulai_nol_selesai_satu`, `bounce_melampaui_satu_lalu_kembali` | Kurva animasi sambutan: monoton, dijepit 0..1, puncak pantul 1.0..1.5 |
+| `services/clip.rs` | `program_tidak_ada_dianggap_gagal`, `program_sukses_dianggap_berhasil`, `program_gagal_dianggap_gagal`, `teks_kosong_tetap_berhasil` | Rantai `wl-copy \|\| xclip \|\| xsel` lewat `kirim_stdin` — status gagal/sukses tidak tertukar |
+| `services/crx.rs` | `buka_zip_menerima_zip_dan_menolak_berkas_rusak` | Ekstraksi zip di non-Windows: berkas rusak ditolak (false, bukan panik); zip valid berhasil bila `unzip`/`bsdtar` tersedia |
+| `services/store.rs` | `folder_data_mengikuti_xdg` | Urutan folder data: `MADIFY_DATA` → `XDG_DATA_HOME/madify` → `$HOME/.local/share/madify` |
+
+Total test bertambah dari 107 menjadi **116** di target Linux (Windows tak berubah
+karena semua test baru digate `#[cfg(not(windows))]`), dan dari 40 menjadi 46 di lib.
 
 ---
 
