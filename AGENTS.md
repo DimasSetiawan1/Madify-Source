@@ -10,7 +10,8 @@ Baca file ini **sebelum** menyentuh kode. Aturan di sini menang atas preferensi 
 | Target | Status | Perintah verifikasi |
 | --- | --- | --- |
 | Windows (x86_64-pc-windows-msvc) | **Hijau.** Rilis berjalan, UI sudah diselaraskan dengan `Design.md`. | `cargo check --release -p madify` → 0 error, 0 warning |
-| Linux (x86_64-unknown-linux-gnu) | **Fase 1 (parity kompilasi), belum selesai.** | `cargo check --target x86_64-unknown-linux-gnu --bin madify` |
+| Linux (x86_64-unknown-linux-gnu) | **Fase 1 selesai** (parity kompilasi + backend gambar lunak). GUI belum jalan. | `cargo check --target x86_64-unknown-linux-gnu --all-targets` → 0 error, 0 warning |
+| Linux musl (x86_64-unknown-linux-musl) | **Hijau untuk build + test.** ELF statis di `dist/madify-linux`. | `./build.sh linux -t` |
 
 Tujuan akhir: satu repo, dua build. Target dipilih lewat argumen (`./build.sh windows|linux`,
 `.\build.ps1 -Target windows|linux`), bukan fork repo.
@@ -114,7 +115,7 @@ Satu tugas = satu pemilik file. Dua tugas paralel **tidak boleh** menyentuh file
 | ID | Tugas | File yang dimiliki | Bergantung pada | Selesai bila |
 | --- | --- | --- | --- | --- |
 | L0 | Lapisan `plat` (tipe, `Result`, geometri) | `src/plat.rs` | — | `cargo check` dua target lulus |
-| L1 | Backend gambar non-Windows | `src/gfx/soft/*`, `soft_raster.rs`, `soft_font.rs` | L0 | 11+ test raster lulus, PNG hasil render sah |
+| L1 | Backend gambar non-Windows | `src/gfx/soft/*`, `soft_raster.rs`, `soft_font.rs` | L0 | **Selesai** — rasterizer, font bitmap (64 ikon), decoder/encoder PNG, `fit`, alfa. 45 test lib + 106 test bin lulus di Linux. |
 | L2 | Papan klip + browser default + impor bookmark | `src/services/clip.rs`, `src/services/shell.rs` | L0 | Tidak ada error `windows::` di dua file itu |
 | L3 | Ekstensi (CRX3) + jendela ekstensi | `src/services/crx.rs`, `src/services/ext.rs` | L0, L6 (tipe mesin) | idem |
 | L4 | Login Google (WinHttp, SHA-256) | `src/services/google.rs` | L0 | idem |
@@ -125,9 +126,20 @@ Satu tugas = satu pemilik file. Dua tugas paralel **tidak boleh** menyentuh file
 | L9 | Backend jendela GUI (winit/GTK) + WebKitGTK | file baru | **izin dependency** | belum dimulai |
 | L10 | Verifikasi visual Linux (`WSLg`) | — | L8, L9 | screenshot UI Linux |
 
-Progres terakhir: 66 error Linux, tersebar di `engine/mod` (15), `main` (14), `app/mod` (9),
-`shell` (5), `clip` (4), `ipc` (4), `google` (3), `dl` (3), `ui/menu` (2), `crx` (2), `ext` (1),
-`engine/hook` (1), `app/nav` (1), `app/modal` (1), `app/layout` (1).
+Progres terakhir (Fase 1 selesai): 0 error / 0 warning di target Linux dan Windows.
+Backend gambar lunak (`src/gfx/soft/*`) sudah punya rasterizer, font bitmap 5x7 dengan
+64 glyph ikon UI, decoder PNG, encoder PNG, pemotongan teks (`fit`), komposisi alfa
+pada `image`/`cover`/`blit_over`, dan ikon tombol jendela yang sama dengan acuan GDI+.
+Hasil test terakhir:
+- Windows: `cargo check --release -p madify` 0 error 0 warning; `cargo test --release -p madify`
+  39 + 105 lulus.
+- Linux musl: `./build.sh linux -t` → 45 + 106 lulus; `dist/madify-linux` 404.168 byte
+  (ELF 64-bit static-pie).
+- Linux GNU: `cargo check --target x86_64-unknown-linux-gnu --all-targets` 0 error 0 warning.
+
+Yang belum ada: L9 (backend jendela + WebKitGTK, butuh dependency baru → menunggu izin) dan
+L10 (verifikasi visual GUI Linux). Biner non-Windows sengaja berhenti dengan pesan
+"belum punya lapisan jendela" dan exit 1.
 
 ---
 
