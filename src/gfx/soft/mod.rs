@@ -488,11 +488,24 @@ impl Canvas {
             74., 84., 74., 73., 68., 62., 63., 72., 57., 80., 49., 87., 49., 87., 49., 87., 49., 87.,
         ];
         let k = size as f32 / 100.0;
-        for (pts, a, b) in [(L, 0xffff_7a2f, 0xffa3_125e), (R, 0xffff_d84a, 0xffff_4b2b)] {
+        // Rentang gradien mengikuti `win32_paint.rs:logo`: (top - 1)..(bottom + 1)
+        // pada skala yang sama, bukan bounding box path — supaya warna logo sama
+        // persis dengan Windows.
+        for (pts, top, bottom, a, b) in [
+            (L, 16.0, 96.0, 0xffff_7a2f, 0xffa3_125e),
+            (R, 3.0, 96.0, 0xffff_d84a, 0xffff_4b2b),
+        ] {
             let raw: Vec<(f32, f32)> =
                 pts.chunks(2).map(|c| (x as f32 + c[0] * k, y as f32 + c[1] * k)).collect();
             let poly = crate::gfx::soft_raster::flatten_beziers(&raw, 8);
-            self.bm().fill_polygon_v(&poly, a, b, true);
+            self.bm().fill_polygon_v_range(
+                &poly,
+                y as f32 + top * k - 1.0,
+                y as f32 + bottom * k + 1.0,
+                a,
+                b,
+                true,
+            );
         }
     }
 

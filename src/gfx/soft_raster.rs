@@ -345,8 +345,29 @@ impl Bitmap {
             tp = tp.min(*y);
             bt = bt.max(*y);
         }
-        let span = (bt - tp).max(1.0);
-        self.fill_polygon_where(pts, smooth, |y| lerp_argb(a1, a2, ((y - tp) / span).clamp(0.0, 1.0)));
+        self.fill_polygon_v_range(pts, tp, bt, a1, a2, smooth);
+    }
+
+    /// Gradien vertikal dengan rentang warna eksplisit `top..bottom` (piksel).
+    ///
+    /// Dipakai logo: acuan GDI+ (`win32_paint.rs:logo`) memakai gradien lewat
+    /// `GdipCreateLineBrush` dari `y + top*k - 1` sampai `y + bottom*k + 1`,
+    /// yaitu 16..96 dan 3..96 — bukan batas atas/bawah yang dihitung dari
+    /// bounding box path, yang sedikit berbeda.
+    pub fn fill_polygon_v_range(
+        &mut self,
+        pts: &[(f32, f32)],
+        top: f32,
+        bottom: f32,
+        a1: u32,
+        a2: u32,
+        smooth: bool,
+    ) {
+        if pts.len() < 3 {
+            return;
+        }
+        let span = (bottom - top).max(1.0);
+        self.fill_polygon_where(pts, smooth, |y| lerp_argb(a1, a2, ((y - top) / span).clamp(0.0, 1.0)));
     }
 
     /// Isi poligon dengan warna dari fungsi posisi baris.
@@ -846,5 +867,25 @@ mod tests {
         let meta = std::fs::metadata(&path).expect("berkas PNG harus ada");
         assert!(meta.len() > 1000, "PNG terlalu kecil: {}", meta.len());
         println!("PRATINJAU={}", path.display());
+    }
+
+    /// Gradien vertikal dengan rentang eksplisit harus memakai rentang itu, bukan
+    /// bounding box poligon. Dipakai logo: acuan GDI+ menggambar gradien dari
+    /// `y + 16*k - 1` sampai `y + 96*k + 1`, sementara poligonnya sendiri mulai
+    /// di y + 3*k. Kalau rentang diabaikan, warna logo di backend ini berbeda.
+    #[test]
+    fn gradien_vertical_memakai_rentang_eksplisit() {
+        let mut b = Bitmap::new(20, 20);
+        // Persegi penuh, supaya seluruh baris 0..20 tertutup (segitiga tidak,
+        // karena sisi miringnya membuat baris tinggi jadi kosong di tengah).
+        let sq = [(0.0, 0.0), (20.0, 0.0), (20.0, 20.0), (0.0, 20.0)];
+        // Warna gradien memakai alfa (ARGB penuh); alfa 0 dianggap transparan
+        // oleh `blend`, jadi jangan pakai 0x000000 polos seperti di tes lain.
+        // Rentang 0..10: baris 15 sudah di luar rentang -> harus warna akhir penuh.
+        b.fill_polygon_v_range(&sq, 0.0, 10.0, 0xff00_0000, 0xffff_ffff, false);
+        let atas = b.get(10, 2);
+        assert_ne!(atas, 0x000000, "baris 2 harus sudah bergeser dari warna awal");
+        assert_ne!(atas, 0xffffff, "baris 2 belum mencapai warna akhir");
+        assert_eq!(b.get(10, 15), 0xffffff, "baris di luar rentang harus warna akhir");
     }
 }
