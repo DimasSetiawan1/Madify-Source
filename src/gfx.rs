@@ -7,12 +7,15 @@
 
 /// Rasterizer perangkat lunak: murni Rust, tanpa GDI. Dipakai backend non-Windows.
 /// Di Windows modul ini hanya dikompilasi saat test, supaya build rilis tetap
-/// bersih dari kode yang belum terpakai.
+/// bersih dari kode yang belum terpakai; sisa API yang belum dipakai test
+/// di-`allow` supaya profil test di Windows juga bebas warning.
 #[cfg(any(not(windows), test))]
+#[cfg_attr(windows, allow(dead_code))]
 pub mod soft_raster;
 
 /// Font bitmap 5x7 untuk backend non-Windows (belum ada rasterisasi TrueType).
 #[cfg(any(not(windows), test))]
+#[cfg_attr(windows, allow(dead_code))]
 pub mod soft_font;
 
 #[cfg(windows)]

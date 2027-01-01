@@ -521,8 +521,6 @@ pub(crate) mod tests;
 pub(crate) use commands::key_to_cmd;
 pub(crate) use commands::map_key;
 pub(crate) use layout::{Colors, Fonts, NOTICE, colors};
-#[cfg(test)]
-pub(crate) use modal::date;
 pub(crate) use modal::{run_modal, when, win_text};
 #[cfg(test)]
 pub(crate) use nav::{
