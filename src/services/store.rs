@@ -573,4 +573,49 @@ mod tests {
         assert!(d.join("a.json.rusak").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
+
+    /// Urutan folder data di Linux/OS lain: env `MADIFY_DATA` menang, lalu
+    /// `XDG_DATA_HOME/madify`, lalu `$HOME/.local/share/madify`. Mode portabel
+    /// (folder `data` di samping biner) hanya berlaku bila folder itu memang ada —
+    /// di test tidak ada, jadi hasilnya harus salah satu dari dua yang di atas.
+    #[cfg(not(windows))]
+    #[test]
+    fn folder_data_mengikuti_xdg() {
+        let asli_data = std::env::var_os("MADIFY_DATA");
+        let asli_xdg = std::env::var_os("XDG_DATA_HOME");
+        let asli_home = std::env::var_os("HOME");
+
+        // 1. MADIFY_DATA menang atas semuanya.
+        std::env::set_var("MADIFY_DATA", "/tmp/madify-data-uji");
+        std::env::set_var("XDG_DATA_HOME", "/tmp/xdg-uji");
+        assert_eq!(data_dir(), std::path::PathBuf::from("/tmp/madify-data-uji"));
+        std::env::remove_var("MADIFY_DATA");
+
+        // 2. Tanpa MADIFY_DATA: XDG_DATA_HOME/madify.
+        std::env::set_var("XDG_DATA_HOME", "/tmp/xdg-uji");
+        assert_eq!(data_dir(), std::path::PathBuf::from("/tmp/xdg-uji/madify"));
+        std::env::remove_var("XDG_DATA_HOME");
+
+        // 3. Tanpa XDG: $HOME/.local/share/madify.
+        std::env::set_var("HOME", "/tmp/home-uji");
+        assert_eq!(
+            data_dir(),
+            std::path::PathBuf::from("/tmp/home-uji/.local/share/madify"),
+            "cadangan harus .local/share/madify"
+        );
+
+        // Kembalikan lingkungan semula supaya test lain tidak terpengaruh.
+        match asli_home {
+            Some(v) => std::env::set_var("HOME", v),
+            None => std::env::remove_var("HOME"),
+        }
+        match asli_xdg {
+            Some(v) => std::env::set_var("XDG_DATA_HOME", v),
+            None => std::env::remove_var("XDG_DATA_HOME"),
+        }
+        match asli_data {
+            Some(v) => std::env::set_var("MADIFY_DATA", v),
+            None => std::env::remove_var("MADIFY_DATA"),
+        }
+    }
 }
