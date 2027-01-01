@@ -86,17 +86,36 @@ impl Surface {
         }
     }
 
-    /// Salin `r` (koordinat surface) ke `(x, y)` di `dc`; warna `key` tidak ikut tersalin.
+    /// Salin kotak `r` (koordinat surface) ke `(x, y)` di `dc`; warna `key` tidak ikut tersalin.
+    ///
+    /// Meniru `TransparentBlt`: hanya region `r` yang disalin, dengan ukuran
+    /// `r.right - r.left` x `r.bottom - r.top`. Versi sebelumnya menyalin seluruh
+    /// bitmap dan mengabaikan `r`, jadi isi di luar kotak ikut tergambar.
     pub fn blit_over(&self, dc: HDC, r: &Rect, x: i32, y: i32, key: u32) {
         if dc.is_null() {
             return;
         }
-        let clip = Bitmap::from_pixels(
-            &self.bmp.px,
-            self.w,
-            self.h,
-        );
-        unsafe { (*dc).blit_keyed(&clip, x - r.left, y - r.top, key) };
+        let w = (r.right - r.left).max(0);
+        let h = (r.bottom - r.top).max(0);
+        if w == 0 || h == 0 {
+            return;
+        }
+        // Potong dulu ke batas surface, lalu salin bagian itu saja.
+        let mut part = Bitmap::new(w, h);
+        for py in 0..h {
+            let sy = r.top + py;
+            if sy < 0 || sy >= self.h {
+                continue;
+            }
+            for px in 0..w {
+                let sx = r.left + px;
+                if sx < 0 || sx >= self.w {
+                    continue;
+                }
+                part.px[(py * w + px) as usize] = self.bmp.px[(sy * self.w + sx) as usize];
+            }
+        }
+        unsafe { (*dc).blit_keyed(&part, x, y, key) }
     }
 
     /// Lapisan warna tembus pandang di atas satu area.
@@ -644,5 +663,41 @@ mod tests {
         c.image_round(&putih(4, 4), &rect(0, 0, 20, 20), 0);
         let bmp = unsafe { &*sf.dc };
         assert_eq!(bmp.get(0, 0), 0x00ff_ffff, "radius nol: pojok tetap tergambar");
+    }
+
+    /// `blit_over` meniru `TransparentBlt`: hanya kotak `r` yang disalin, dan warna
+    /// kunci tidak ikut. Kalau seluruh bitmap tersalin (perilaku lama), piksel di
+    /// luar `r` ikut muncul dan tombol/sudut bergeser.
+    #[test]
+    fn blit_over_hanya_menyalin_kotak_yang_diminta() {
+        // Surface 30x30: seluruhnya merah.
+        let src = Surface::new(std::ptr::null_mut(), 30, 30);
+        Canvas::new(src.dc).fill(&rect(0, 0, 30, 30), 0xff0000);
+        // Tujuan 30x30 berwarna latar.
+        let dst = Surface::new(std::ptr::null_mut(), 30, 30);
+        Canvas::new(dst.dc).fill(&rect(0, 0, 30, 30), 0x101010);
+        // Salin kotak 10x10 dari (5,5) ke (2,2).
+        src.blit_over(dst.dc, &rect(5, 5, 10, 10), 2, 2, 0);
+        let bmp = unsafe { &*dst.dc };
+        assert_eq!(bmp.get(2, 2), 0x00ff_0000, "kotak yang diminta harus tersalin");
+        assert_eq!(bmp.get(11, 11), 0x00ff_0000, "batas akhir kotak ikut tersalin");
+        // Di luar kotak 10x10 tidak boleh tersalin, walaupun di dalam surface sumber.
+        assert_eq!(bmp.get(12, 12), 0x0010_1010, "di luar kotak tidak boleh tersalin");
+        assert_eq!(bmp.get(1, 1), 0x0010_1010, "sebelum titik salin tidak tersentuh");
+        assert_eq!(bmp.get(20, 20), 0x0010_1010, "jauh di luar kotak tetap latar");
+    }
+
+    /// Warna kunci harus tetap tembus: dipakai untuk ikon berlatarbelakang seragam.
+    #[test]
+    fn blit_over_menghormati_warna_kunci() {
+        let src = Surface::new(std::ptr::null_mut(), 4, 4);
+        Canvas::new(src.dc).fill(&rect(0, 0, 4, 4), 0x00ff00);
+        Canvas::new(src.dc).fill(&rect(0, 0, 2, 2), 0x123456);
+        let dst = Surface::new(std::ptr::null_mut(), 4, 4);
+        Canvas::new(dst.dc).fill(&rect(0, 0, 4, 4), 0x101010);
+        src.blit_over(dst.dc, &rect(0, 0, 4, 4), 0, 0, 0x00ff00);
+        let bmp = unsafe { &*dst.dc };
+        assert_eq!(bmp.get(0, 0), 0x0012_3456, "isi ikon tersalin");
+        assert_eq!(bmp.get(3, 3), 0x0010_1010, "warna kunci tidak menimpa latar");
     }
 }
