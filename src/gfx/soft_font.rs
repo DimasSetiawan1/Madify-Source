@@ -124,26 +124,35 @@ fn glyph(ch: char) -> Option<&'static [u8; 5]> {
     }
 }
 
-/// Faktor pembesaran glyph agar mendekati tinggi `px`.
+/// Skala vertikal: tinggi glyph mendekati `px`.
 pub fn scale_for(px: i32) -> i32 {
     (px / CELL_H).max(1)
 }
 
-/// Lebar teks satu baris pada skala tertentu.
-pub fn width_of(s: &str, scale: i32) -> i32 {
-    s.chars().count() as i32 * CELL_W * scale.max(1)
+/// Skala horizontal. Font bitmap 5x7 kalau diskalakan seragam jadi jauh lebih lebar
+/// daripada font sistem: Segoe UI 14 px rata-rata sekitar 7 px per huruf, sedangkan
+/// bitmap berskala seragam memberi 12 px. Akibatnya semua label melimpah dan
+/// terpotong ("Only in M..."). Skala horizontal dipisah supaya lebarnya mendekati
+/// font asli, bukan menyamai tingginya.
+pub fn hscale_for(px: i32) -> i32 {
+    (px / (CELL_W * 2)).max(1)
+}
+
+/// Lebar teks satu baris pada skala horizontal tertentu.
+pub fn width_of(s: &str, hscale: i32) -> i32 {
+    s.chars().count() as i32 * CELL_W * hscale.max(1)
 }
 
 /// Pendekkan `s` supaya muat selebar `max_w`, dengan akhiran "..." — meniru
 /// `DT_END_ELLIPSIS` yang dipakai backend GDI. Tanpa ini teks panjang melimpah
 /// keluar kotaknya dan menimpa elemen lain.
-pub fn fit(s: &str, max_w: i32, scale: i32) -> String {
-    let scale = scale.max(1);
-    let cw = CELL_W * scale;
+pub fn fit(s: &str, max_w: i32, hscale: i32) -> String {
+    let hscale = hscale.max(1);
+    let cw = CELL_W * hscale;
     if max_w <= 0 {
         return String::new();
     }
-    if width_of(s, scale) <= max_w {
+    if width_of(s, hscale) <= max_w {
         return s.to_string();
     }
     let muat = max_w / cw;
@@ -165,8 +174,18 @@ pub fn fit(s: &str, max_w: i32, scale: i32) -> String {
 ///
 /// `bold` menambah ketebalan dengan menggambar glyph dua kali, digeser 1 px:
 /// cukup untuk membedakan bobot pada layar tanpa hinting.
-pub fn draw_text(b: &mut Bitmap, s: &str, x: i32, y: i32, scale: i32, argb: u32, bold: bool) {
-    let scale = scale.max(1);
+pub fn draw_text(
+    b: &mut Bitmap,
+    s: &str,
+    x: i32,
+    y: i32,
+    hscale: i32,
+    vscale: i32,
+    argb: u32,
+    bold: bool,
+) {
+    let hs = hscale.max(1);
+    let vs = vscale.max(1);
     let mut cx = x;
     for ch in s.chars() {
         match glyph(ch) {
@@ -176,32 +195,32 @@ pub fn draw_text(b: &mut Bitmap, s: &str, x: i32, y: i32, scale: i32, argb: u32,
                         if bits & (1 << row) == 0 {
                             continue;
                         }
-                        let px = cx + col as i32 * scale;
-                        let py = y + row * scale;
-                        b.fill_rect(&Rect { left: px, top: py, right: px + scale, bottom: py + scale }, argb);
+                        let px = cx + col as i32 * hs;
+                        let py = y + row * vs;
+                        b.fill_rect(&Rect { left: px, top: py, right: px + hs, bottom: py + vs }, argb);
                         if bold {
-                            b.fill_rect(&Rect { left: px + 1, top: py, right: px + 1 + scale, bottom: py + scale }, argb);
+                            b.fill_rect(&Rect { left: px + 1, top: py, right: px + 1 + hs, bottom: py + vs }, argb);
                         }
                     }
                 }
             }
             None if ch == ' ' => {}
-            None => draw_missing(b, cx, y, scale, argb),
+            None => draw_missing(b, cx, y, hs, vs, argb),
         }
-        cx += CELL_W * scale;
+        cx += CELL_W * hs;
     }
 }
 
 /// Kotak berongga selebar 1 px sebagai pengganti karakter yang tidak punya glyph.
-fn draw_missing(b: &mut Bitmap, x: i32, y: i32, scale: i32, argb: u32) {
-    // Kotak di dalam sel glyph: 5 kolom x 7 baris, dengan margin 1 kolom di atas/bawah.
-    let (w, h) = (5 * scale, 5 * scale);
-    let top = y + scale;
+fn draw_missing(b: &mut Bitmap, x: i32, y: i32, hs: i32, vs: i32, argb: u32) {
+    // Kotak di dalam sel glyph: 5 kolom, dengan margin 1 baris di atas dan bawah.
+    let (w, h) = (5 * hs, 5 * vs);
+    let top = y + vs;
     let bars = [
-        (x, top, w, scale),
-        (x, top + h - scale, w, scale),
-        (x, top, scale, h),
-        (x + w - scale, top, scale, h),
+        (x, top, w, vs),
+        (x, top + h - vs, w, vs),
+        (x, top, hs, h),
+        (x + w - hs, top, hs, h),
     ];
     for (left, top, rw, rh) in bars {
         b.fill_rect(&Rect { left, top, right: left + rw, bottom: top + rh }, argb);
@@ -224,9 +243,9 @@ mod tests {
     fn huruf_berbeda_punya_bentuk_berbeda() {
         // 'I' sempit, 'M' penuh: jumlah piksel M harus lebih banyak, bukan sekadar sama.
         let mut a = bitmap(40, 20);
-        draw_text(&mut a, "I", 1, 1, 2, 0xffff_ffff, false);
+        draw_text(&mut a, "I", 1, 1, 2, 2, 0xffff_ffff, false);
         let mut m = bitmap(40, 20);
-        draw_text(&mut m, "M", 1, 1, 2, 0xffff_ffff, false);
+        draw_text(&mut m, "M", 1, 1, 2, 2, 0xffff_ffff, false);
         assert!(lit(&a) > 0, "I harus menggambar sesuatu");
         assert!(lit(&m) > lit(&a), "M harus lebih padat dari I");
     }
@@ -234,7 +253,7 @@ mod tests {
     #[test]
     fn spasi_tidak_menggambar_piksel() {
         let mut b = bitmap(40, 20);
-        draw_text(&mut b, "   ", 1, 1, 2, 0xffff_ffff, false);
+        draw_text(&mut b, "   ", 1, 1, 2, 2, 0xffff_ffff, false);
         assert_eq!(lit(&b), 0);
     }
 
@@ -242,6 +261,21 @@ mod tests {
     fn teks_panjang_lebih_lebar() {
         assert!(width_of("Madify", 2) > width_of("Ma", 2));
         assert_eq!(width_of("abc", 1), 3 * CELL_W);
+    }
+
+    /// Lebar teks harus mendekati font sistem, bukan menyamai tingginya. Font bitmap
+    /// yang diskalakan seragam jadi ~2x lebih lebar dari Segoe UI, sehingga label
+    /// seperti "Only in Madify" terpotong jadi "Only in M...".
+    #[test]
+    fn skala_horizontal_lebih_sempit_dari_vertikal() {
+        for px in [10, 12, 14, 18, 30, 42] {
+            let (hs, vs) = (hscale_for(px), scale_for(px));
+            assert!(hs <= vs, "px {px}: skala horizontal {hs} harus <= vertikal {vs}");
+        }
+        // 14 px: vertikal 2 (tinggi 14), horizontal 1 (6 px per huruf) — dekat font asli.
+        assert_eq!((hscale_for(14), scale_for(14)), (1, 2));
+        // 42 px (judul beranda): vertikal 6, horizontal 3.
+        assert_eq!((hscale_for(42), scale_for(42)), (3, 6));
     }
 
     #[test]
@@ -260,7 +294,7 @@ mod tests {
     #[test]
     fn karakter_di_luar_ascii_tidak_panic() {
         let mut b = bitmap(60, 20);
-        draw_text(&mut b, "aé漢z", 1, 1, 1, 0xffff_ffff, false);
+        draw_text(&mut b, "aé漢z", 1, 1, 1, 1, 0xffff_ffff, false);
         assert!(lit(&b) > 0, "karakter ASCII di sekitarnya tetap tergambar");
     }
 
@@ -270,7 +304,7 @@ mod tests {
     fn glyph_ikon_digambar_sebagai_kotak_pengganti() {
         let mut b = bitmap(40, 20);
         // \u{E790} adalah ikon "tampilan" yang dipakai di sidebar pengaturan.
-        draw_text(&mut b, "\u{E790}", 1, 1, 1, 0xffff_ffff, false);
+        draw_text(&mut b, "\u{E790}", 1, 1, 1, 1, 0xffff_ffff, false);
         assert!(lit(&b) > 0, "ikon harus tetap menghasilkan piksel");
         // Kotaknya berongga: bagian tengah tidak terisi.
         assert_eq!(b.get(3, 4), 0, "tengah kotak harus kosong");
@@ -285,16 +319,16 @@ mod tests {
     #[test]
     fn spasi_tetap_kosong_walau_ada_kotak_pengganti() {
         let mut b = bitmap(40, 20);
-        draw_text(&mut b, " ", 1, 1, 1, 0xffff_ffff, false);
+        draw_text(&mut b, " ", 1, 1, 1, 1, 0xffff_ffff, false);
         assert_eq!(lit(&b), 0, "spasi tidak boleh jadi kotak");
     }
 
     #[test]
     fn skala_membesar_sebanding() {
         let mut kecil = bitmap(60, 40);
-        draw_text(&mut kecil, "Aa", 1, 1, 1, 0xffff_ffff, false);
+        draw_text(&mut kecil, "Aa", 1, 1, 1, 1, 0xffff_ffff, false);
         let mut besar = bitmap(60, 40);
-        draw_text(&mut besar, "Aa", 1, 1, 3, 0xffff_ffff, false);
+        draw_text(&mut besar, "Aa", 1, 1, 3, 3, 0xffff_ffff, false);
         assert!(lit(&besar) > lit(&kecil) * 4, "skala 3 harus jauh lebih banyak piksel");
     }
 

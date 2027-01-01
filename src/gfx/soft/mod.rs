@@ -313,32 +313,34 @@ impl Canvas {
         if s.is_empty() {
             return;
         }
-        let scale = soft_font::scale_for(font.px);
+        let hs = soft_font::hscale_for(font.px);
+        let vs = soft_font::scale_for(font.px);
         // Potong seperti `DT_END_ELLIPSIS` di GDI: teks yang lebih lebar dari kotaknya
         // tidak boleh menimpa elemen lain.
-        let s = soft_font::fit(s, width(r), scale);
-        let tw = soft_font::width_of(&s, scale);
-        let th = soft_font::CELL_H * scale;
+        let s = soft_font::fit(s, width(r), hs);
+        let tw = soft_font::width_of(&s, hs);
+        let th = soft_font::CELL_H * vs;
         let x = match align {
             CENTER => r.left + (width(r) - tw) / 2,
             RIGHT => r.right - tw,
             _ => r.left,
         };
         let y = r.top + (height(r) - th) / 2;
-        soft_font::draw_text(self.bm(), &s, x, y, scale, rgb | 0xff00_0000, font.bold);
+        soft_font::draw_text(self.bm(), &s, x, y, hs, vs, rgb | 0xff00_0000, font.bold);
     }
 
     /// Lebar teks menurut font bitmap.
     pub fn text_width(&self, s: &str, font: &Font) -> i32 {
-        soft_font::width_of(s, soft_font::scale_for(font.px))
+        soft_font::width_of(s, soft_font::hscale_for(font.px))
     }
 
     /// Teks yang dibungkus ke beberapa baris.
     pub fn para(&self, s: &str, r: &Rect, font: &Font, rgb: u32) {
-        let scale = soft_font::scale_for(font.px);
-        let lh = soft_font::CELL_H * scale + 2 * scale;
+        let hs = soft_font::hscale_for(font.px);
+        let vs = soft_font::scale_for(font.px);
+        let lh = soft_font::CELL_H * vs + 2 * vs;
         let mut y = r.top;
-        for line in wrap(s, width(r), soft_font::CELL_W * scale) {
+        for line in wrap(s, width(r), soft_font::CELL_W * hs) {
             if y + lh > r.bottom {
                 break;
             }
@@ -350,9 +352,10 @@ impl Canvas {
 
     /// Tinggi teks setelah dibungkus selebar `w`.
     pub fn para_height(&self, s: &str, w: i32, font: &Font) -> i32 {
-        let scale = soft_font::scale_for(font.px);
-        let lh = soft_font::CELL_H * scale + 2 * scale;
-        lh * wrap(s, w, soft_font::CELL_W * scale).len() as i32
+        let hs = soft_font::hscale_for(font.px);
+        let vs = soft_font::scale_for(font.px);
+        let lh = soft_font::CELL_H * vs + 2 * vs;
+        lh * wrap(s, w, soft_font::CELL_W * hs).len() as i32
     }
 
     /// Gambar penuh di dalam `r` (dipakai untuk wallpaper beranda).

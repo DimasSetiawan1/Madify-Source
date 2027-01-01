@@ -825,12 +825,12 @@ mod tests {
         b.fill_rounded(&rect(28, 228, 108, 32), 10, Ink::solid(0xff00_0000 | accent_btn));
         b.fill_rounded(&rect(146, 228, 108, 32), 10, Ink::solid(0xff00_0000 | 0x2b2b2b));
         // Teks
-        soft_font::draw_text(&mut b, "Madify", 44, 34, 2, text | 0xff00_0000, true);
-        soft_font::draw_text(&mut b, "example.com", 44, 84, 2, text | 0xff00_0000, false);
-        soft_font::draw_text(&mut b, "Judul kartu", 44, 136, 2, text | 0xff00_0000, true);
-        soft_font::draw_text(&mut b, "Keterangan kecil", 44, 160, 1, dim | 0xff00_0000, false);
-        soft_font::draw_text(&mut b, "Simpan", 54, 238, 2, 0xffff_ffff, false);
-        soft_font::draw_text(&mut b, "Batal", 178, 238, 2, text | 0xff00_0000, false);
+        soft_font::draw_text(&mut b, "Madify", 44, 34, 2, 2, text | 0xff00_0000, true);
+        soft_font::draw_text(&mut b, "example.com", 44, 84, 2, 2, text | 0xff00_0000, false);
+        soft_font::draw_text(&mut b, "Judul kartu", 44, 136, 2, 2, text | 0xff00_0000, true);
+        soft_font::draw_text(&mut b, "Keterangan kecil", 44, 160, 1, 1, dim | 0xff00_0000, false);
+        soft_font::draw_text(&mut b, "Simpan", 54, 238, 2, 2, 0xffff_ffff, false);
+        soft_font::draw_text(&mut b, "Batal", 178, 238, 2, 2, text | 0xff00_0000, false);
         // Lingkaran status
         b.arc(&rect(470, 240, 28, 28), 3, accent | 0xff00_0000, 0.0, 300.0);
 
