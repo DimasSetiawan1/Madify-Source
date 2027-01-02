@@ -10,15 +10,16 @@ Baca file ini **sebelum** menyentuh kode. Aturan di sini menang atas preferensi 
 | Target | Status | Perintah verifikasi |
 | --- | --- | --- |
 | Windows (x86_64-pc-windows-msvc) | **Hijau.** Rilis berjalan, UI sudah diselaraskan dengan `Design.md`. | `cargo check --release -p madify` → 0 error, 0 warning |
-| Linux (x86_64-unknown-linux-gnu) | **Fase 1 selesai** (parity kompilasi + backend gambar lunak). GUI belum jalan. | `cargo check --target x86_64-unknown-linux-gnu --all-targets` → 0 error, 0 warning |
-| Linux musl (x86_64-unknown-linux-musl) | **Hijau untuk build + test.** ELF statis di `dist/madify-linux`. | `./build.sh linux -t` |
+| Linux (x86_64-unknown-linux-gnu) | **GUI jalan** di atas GTK 3 + WebKitGTK 4.1 milik sistem. | `cargo test -p madify`, lalu `./build.sh linux -t` |
+| Linux musl (x86_64-unknown-linux-musl) | Hanya untuk kompilasi dan test dari Windows. ELF statis **tidak bisa** membuka GUI (butuh `dlopen`). | `./build.sh linux -t` dari Windows |
 
 Tujuan akhir: satu repo, dua build. Target dipilih lewat argumen (`./build.sh windows|linux`,
 `.\build.ps1 -Target windows|linux`), bukan fork repo.
 
 **Fase 1** = seluruh kode bisa dikompilasi untuk Linux tanpa mengubah perilaku Windows.
-**Fase 2** = lapisan jendela (winit/GTK) + mesin WebKitGTK supaya GUI Linux benar-benar jalan.
-Fase 2 **butuh dependency baru**, jadi wajib izin pengguna lebih dulu — jangan dikerjakan sendiri.
+**Fase 2** = lapisan jendela GTK + mesin WebKitGTK supaya GUI Linux benar-benar jalan (selesai).
+Keputusan pengguna (2 Januari 2027): GTK penuh, **tanpa crate**. `winit` dan `softbuffer` sudah
+dihapus; semua pustaka sistem dibuka saat jalan lewat `src/plat/gtk.rs`.
 
 ---
 
@@ -123,53 +124,28 @@ Satu tugas = satu pemilik file. Dua tugas paralel **tidak boleh** menyentuh file
 | L6 | App + UI: buang `windows::` langsung | `src/app/mod.rs`, `modal.rs`, `nav.rs`, `layout.rs`, `src/ui/menu.rs` | L0, L5 | idem |
 | L7 | Unduhan | `src/services/dl.rs` | L3, L5 | idem |
 | L8 | Jendela + message loop Linux | `src/main.rs` (cabang non-Windows) | L5, L6 | `cargo build --target ...linux` menghasilkan ELF |
-| L9 | Backend jendela GUI (winit/softbuffer) | `src/main_linux.rs`, `src/linux_win.rs` | **izin dependency** | **Sebagian** — jendela terbuka; mesin web (WebKitGTK) belum |
-| L10 | Verifikasi visual Linux (`WSLg`) | — | L8, L9 | screenshot UI Linux |
+| L9 | Jendela GTK + mesin WebKitGTK | `src/main_linux.rs`, `src/linux_cari.rs`, `src/linux_win.rs`, `src/plat/gtk.rs`, `src/plat/jendela.rs`, `src/engine/soft.rs` | — | **Selesai** |
+| L10 | Verifikasi visual Linux | — | L8, L9 | **Selesai di X11** (Xvnc); Wayland belum dicoba |
 
-Progres terakhir (Fase 1 selesai, L9 mulai): 0 error / 0 warning di target Linux dan Windows.
-Backend gambar lunak (`src/gfx/soft/*`) sudah punya rasterizer, font bitmap 5x7 dengan
-64 glyph ikon UI, decoder PNG, encoder PNG, pemotongan teks (`fit`), komposisi alfa
-pada `image`/`cover`/`blit_over`, dan ikon tombol jendela yang sama dengan acuan GDI+.
+### L9 (selesai)
 
-### L9 (berjalan)
+Satu `GtkWindow` tanpa bilah judul berisi satu `GtkOverlay`: kanvas UI di bawah, lalu halaman
+web, kotak alamat, daftar saran, menu, dan bilah cari di atasnya.
 
-Dependency baru **sudah diizinkan pengguna**: `winit = "0.30.13"` dan `softbuffer = "0.4.2"`,
-keduanya di `[target.'cfg(not(windows))'.dependencies]` — Windows tidak menariknya.
+- `src/plat/gtk.rs` — FFI lewat `dlopen`/`dlsym`. Menambah fungsi: satu baris di `sistem!`.
+- `src/plat/jendela.rs` — fungsi bernama Win32 (`SetWindowPos`, `SetFocus`, ...) di atas GTK, supaya
+  `app` dan `ui` tetap satu kode. Koordinat "layar" = koordinat jendela.
+- `src/main_linux.rs` — kejadian jendela → `Ev`, gambar, papan klip, dialog berkas, satu instans
+  per folder data (`madify.kunci` + soket).
+- `src/linux_cari.rs` — bilah Ctrl+F (di Windows bawaan WebView2).
+- `src/engine/soft.rs` — mesin WebKitGTK. Kemampuan yang tidak ada ditandai konstanta di
+  `engine` (`CAN_EXT`, `CAN_PAUSE`, `CAN_DOH`, `CAN_COUNT`, `CAN_PIP`); UI menyembunyikan bagian itu.
+- `src/gfx/soft/teks.rs` — teks Pango dan ikon vektor. Font bitmap dipakai bila Pango tidak ada.
 
-Yang sudah ada:
+Paket yang dibutuhkan saat jalan: `libgtk-3-0`, `libwebkit2gtk-4.1-0` (Debian/Ubuntu).
 
-- `src/linux_win.rs` — pemetaan kejadian jendela OS-netral ke `Ev` (ukuran, fokus, pointer,
-  roda, tombol keyboard, teks/IME, timer, DPI, tema, tombol tutup). 8 test.
-- `src/main_linux.rs` — lapisan jendela `winit` + `softbuffer`: buat jendela 1200x780,
-  sambungkan `App::new` / `App::start` / `App::paint`, salin piksel `Surface` ke buffer
-  jendela lewat `pixels_into`, proses `app::drain()` di `about_to_wait`.
-- `Surface::pixels()` dan `Surface::pixels_into(&mut [u32])` di `src/gfx/soft/mod.rs` —
-  komposisi piksel untuk softbuffer. 2 test.
-- `main()` non-Windows sekarang memanggil `linux_win_ui::main()`, tidak lagi berhenti
-  dengan pesan "belum punya lapisan jendela".
-
-Hasil uji: `cargo build --release -p madify --target x86_64-unknown-linux-musl` →
-ELF static-pie 3.469.936 byte. Dijalankan di WSL Debian: event loop gagal dibuat karena
-`libwayland-client.so` tidak terpasang di distro itu (`ls /usr/lib/x86_64-linux-gnu`
-hanya 197 pustaka, tanpa wayland/X11/GTK; `sudo` minta kata sandi). Jadi bukti yang ada
-baru: kode terkompilasi dan masuk ke pembuatan event loop; jendela belum terbukti tampil.
-
-**Cara build musl dengan winit**: `rust-lld` gagal `unable to find library -ldl`
-(sysroot musl tidak punya `libdl`; di musl fungsi dlopen ada di libc). Di mesin ini dibuat
-`libdl.a` stub (`rustc --crate-type=staticlib` pada file kosong) lalu ditambah
-`-L C:/Users/USER/AppData/Local/hermes/cache/scratch/musl_lib` ke RUSTFLAGS.
-Di distro yang punya linker C (`cc`), `build.sh linux` belum otomatis menambahkan ini —
-**catat sebagai jebakan yang belum diselesaikan di `build.sh`.
-
-Yang belum: mesin web Linux (WebKitGTK) — `engine::create_view` masih mengembalikan
-`Err("Mesin web belum tersedia di sistem ini.")`. Jadi halaman `madify://` (beranda,
-pengaturan, riwayat) bisa digambar, situs web menampilkan panel kosong. L10 belum.
-
-Hasil test terakhir:
-- Windows: `cargo check --release -p madify` 0 error 0 warning; `cargo test --release -p madify`
-  **40 + 108 lulus** (108 = 108/108).
-- Linux musl: **48 + 126 lulus** (test `linux_win::` dan `surface_` baru ikut dihitung).
-- Linux GNU: `cargo check --target x86_64-unknown-linux-gnu --all-targets` 0 error 0 warning.
+Hasil terakhir (2 Januari 2027): Linux GNU **55 + 140 lulus**; Windows `cargo check --all-targets`
+0 error 0 warning (dari Linux). `cargo test` Windows **belum** dijalankan setelah perubahan ini.
 
 ---
 
@@ -235,6 +211,11 @@ keluarannya dibaca. Screenshot/render hanya pengganti sah bila perintah build ti
 - **Zlib/PNG**: blok stored terakhir wajib bertanda `BFINAL=1`, kalau tidak stream terpotong.
 - **`#[cfg]` ganda**: lebih mudah menaruh `#[cfg(not(windows))] fn x()` di samping
   `#[cfg(windows)] fn x()` daripada menyisipkan `cfg` di dalam badan fungsi.
+- **Dialog GTK (`gtk_dialog_run`, cetak) menjalankan putaran kejadian sendiri.** Jangan dipanggil
+  saat `App` dipinjam: jendela membeku. Jadikan `Modal`, atau tunda dengan `g_idle_add_full`.
+- **Penggambar lunak harus sebanding dengan tepi bentuk, bukan luasnya.** Uji titik per piksel pada
+  panel penuh pernah memakan 450 ms per gambar, dan menu tampak tidak terbuka.
+- **Uji GUI Linux wajib memakai `MADIFY_DATA` sendiri**; tanpa itu folder data pengguna yang dipakai.
 - Rasterizer memakai alfa: warna tanpa `0xff` di depan dianggap transparan.
 
 ---

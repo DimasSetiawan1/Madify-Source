@@ -4,7 +4,7 @@ Berkas ini adalah **konteks untuk agen/AI berikutnya** yang melanjutkan pekerjaa
 Isinya: apa yang sudah selesai, apa yang belum, dan jebakan yang sudah ditemui.
 Aturan yang mengikat tetap `AGENTS.md`; desain UI tetap `Design.md`.
 
-Terakhir diperbarui: 1 Januari 2027 (setelah commit `e246c4f`).
+Terakhir diperbarui: 2 Januari 2027 (GUI Linux jalan).
 
 ---
 
@@ -15,21 +15,21 @@ Satu repo, dua target. Tidak ada fork.
 | Target | Status | Verifikasi |
 | --- | --- | --- |
 | Windows (`x86_64-pc-windows-msvc`) | **Hijau.** Rilis jalan, UI selaras `Design.md`. | `cargo check --release -p madify` → 0 error, 0 warning |
-| Linux GNU (`x86_64-unknown-linux-gnu`) | **Hijau untuk kompilasi.** | `cargo check --target x86_64-unknown-linux-gnu --all-targets` → 0 error, 0 warning |
-| Linux musl (`x86_64-unknown-linux-musl`) | **Hijau untuk build + test.** ELF statis di `dist/madify-linux`. | `bash ./build.sh linux -t` |
+| Linux GNU (`x86_64-unknown-linux-gnu`) | **GUI jalan** (GTK 3 + WebKitGTK 4.1 sistem). | `./build.sh linux -t` |
+| Linux musl (`x86_64-unknown-linux-musl`) | Kompilasi + test dari Windows; ELF statis tidak bisa membuka GUI. | `bash ./build.sh linux -t` |
 
 Angka test terakhir (keduanya lulus semua):
 
 | Target | Test lib | Test bin |
 | --- | --- | --- |
-| Windows | 40 | 108 |
-| Linux musl | 46 | 116 |
+| Linux GNU (2 Januari 2027) | 55 | 140 |
+| Windows (1 Januari 2027, sebelum GUI Linux) | 40 | 108 |
 
 Artefak di `dist/` (git-ignored, dibuat ulang lewat `build.sh`/`build.ps1`):
 
 - `Madify.exe` — PE32+ Windows
 - `Madify-Setup.exe` — installer
-- `madify-linux` — ELF 64-bit static-PIE, 404.168 byte
+- `madify-linux` — ELF 64-bit; dari Linux dinamis (1,5 MB), pustaka GTK dibuka saat jalan
 
 ---
 
@@ -121,32 +121,30 @@ aturan `AGENTS.md` yang melarang `git push`.
 
 ## 3. Yang belum dikerjakan
 
-### 3.1 Blocker: Fase 2 (butuh izin dependency)
+### 3.1 GUI Linux (L9/L10)
 
-- **L9 — lapisan jendela GUI Linux** (winit/GTK) + mesin WebKitGTK.
-  Butuh crate baru → **wajib izin pengguna lebih dulu**. Jangan kerjakan sendiri.
-- **L10 — verifikasi visual GUI Linux** (WSLg). Bergantung pada L9.
+Selesai; rincian file di `AGENTS.md` bagian L9. Sudah dicoba di X11: tab, menu, dialog, unduhan,
+izin lokasi, popup, galat jaringan/sertifikat, cari, cetak, Mode Baca, zoom, layar penuh, jendela privat,
+instans kedua, pulihkan sesi, tab vertikal, gelap/terang, empat bahasa, skala 100% dan 150%.
 
-Konsekuensi saat ini: biner non-Windows (`dist/madify-linux`) **sengaja** berhenti
-dengan pesan:
+Belum dicoba: Wayland, login Google sungguhan, layar HiDPI dengan skala GTK 2x.
 
-```
-Madify untuk sistem ini belum punya lapisan jendela.
-Kode sudah bisa dikompilasi; GUI-nya menyusul (lihat AGENTS.md tugas L8/L9).
-```
+### 3.2 Batas mesin WebKitGTK
 
-lalu exit 1. Ini bukan bug — lebih jujur daripada membuka jendela kosong.
+Tidak ada: ekstensi Chrome, jeda unduhan, DNS over HTTPS, hitungan iklan terblokir, dan video di
+jendela kecil. UI-nya disembunyikan. Tab tidur hanya menyembunyikan halaman; yang benar-benar
+mengembalikan memori adalah "Lepas dari memori".
 
-### 3.2 Stub yang masih ada (bukan blocker)
+### 3.3 Cacat kode bersama yang dilaporkan, belum diperbaiki
 
-- `src/engine/soft.rs` — semua metode mesin web non-Windows masih no-op;
-  menunggu L9.
-- `src/main.rs` cabang non-Windows — memanggil pesan belum ada lapisan jendela.
-- `src/services/*` — beberapa fungsi khusus Windows punya pengganti minimal
-  (clip, shell, google, crx, ext); belum ada test perilaku lintas-platform.
+- `src/ui/home.rs:93` — panah tombol kirim beranda tidak tampak: `k.on_accent` tanpa alfa (`op()`).
+- `src/gfx/win32_paint.rs` `bubble` — kaki tab aktif melengkung ke arah yang salah (Linux sudah benar).
+- Baris saran digambar 36 px, tetapi klik dan tinggi jendelanya memakai 40 px.
+- Daftar pintasan: `Ctrl++` tampil sebagai dua tombol kosong; `Alt+Home` tercantum tetapi tidak dipetakan.
 
-### 3.3 Bukan task, tapi belum dicek
+### 3.4 Bukan task, tapi belum dicek
 
+- `cargo test` dan pemeriksaan manual Windows setelah GUI Linux dan perbaikan tab vertikal.
 - Perilaku Windows belum diuji manual menyeluruh (data_dir, SHA-256, jendela,
   IPC, update) — yang hijau sejauh ini adalah `cargo check`/`cargo test`.
 - Perbandingan warna logo Windows vs Linux hanya lewat angka/acuan kode, belum
@@ -214,8 +212,9 @@ Aturan singkat (detail di `AGENTS.md`):
 | `src/plat.rs` | Tipe platform netral (`Rect`, `Hit`, `Result`, `w!`) |
 | `src/gfx.rs` | Dispatcher backend gambar (`win32` / `soft`) |
 | `src/gfx/win32.rs`, `win32_paint.rs` | Backend GDI/GDI+ (acuan perilaku) |
-| `src/gfx/soft/` | Backend non-Windows: rasterizer, font, PNG |
+| `src/gfx/soft/` | Backend non-Windows: rasterizer, teks Pango, font cadangan, PNG |
+| `src/main_linux.rs`, `src/plat/gtk.rs`, `src/plat/jendela.rs` | Jendela GTK dan FFI-nya |
 | `src/gfx/soft_raster.rs`, `soft_font.rs`, `soft_png.rs` | Modul pendukung backend lunak |
-| `src/engine/` | Dispatcher mesin web; `win.rs` WebView2, `soft.rs` placeholder |
+| `src/engine/` | Dispatcher mesin web; `win.rs` WebView2, `soft.rs` WebKitGTK |
 | `src/app/tests.rs` | Test render UI asli non-Windows (pratinjau PNG) |
 | `build.sh`, `build.ps1` | Build satu perintah untuk Windows/Linux |
