@@ -3,6 +3,9 @@
 Panduan wajib untuk agen otomatis (Hermes, Claude Code, Codex, Copilot) yang mengubah repo ini.
 Baca file ini **sebelum** menyentuh kode. Aturan di sini menang atas preferensi agen.
 
+Sedang berjalan: pergantian identitas ke **Kunang**. Untuk tugas tampilan, logo, tema, atau nama, baca juga `KUNANG.md`.
+`Design.md` sudah berisi target Kunang; kode belum mengikutinya.
+
 ---
 
 ## 1. Status proyek

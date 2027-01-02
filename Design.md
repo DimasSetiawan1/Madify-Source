@@ -1,11 +1,13 @@
-# Design.md: Antarmuka Browser Madify
+# Design.md: Antarmuka Browser Madify (identitas baru: Kunang)
 
 Acuan desain untuk **UI browser saja**. Isi halaman web dirender WebView2 dan tidak diatur di sini. Fitur agent pada screenshot referensi (chat, task, git, pemilih model) tidak dipakai; yang diambil hanya gaya visualnya.
 
 - Ukuran ditulis dalam px pada DPI 100%. Di kode, semua ukuran lewat `s()`.
-- Warna gelap diambil dari screenshot (ditandai ●) atau diturunkan darinya. Tema terang adalah usulan, karena referensi tidak memilikinya.
+- Tata letak berasal dari screenshot referensi lama; **warna, logo, dan istilah sekarang mengikuti identitas Kunang** (bagian 2 dan 12).
+- **Status: dokumen ini adalah target.** Kode masih memakai palet biru dan logo api. Langkah penerapannya ada di `KUNANG.md`.
+- Gambar acuan: `screenshot/kunang/*.png`. Berkas logo: `assets/kunang/`.
 - Ukuran adalah perkiraan dari screenshot, bukan spesifikasi asli software tersebut.
-- Nama token adalah usulan. Petakan ke token tema yang sudah ada di kode.
+- Kolom "Kode" di bagian 2 adalah nama field `Palette` di `src/ui/tokens.rs`.
 
 ---
 
@@ -14,9 +16,10 @@ Acuan desain untuk **UI browser saja**. Isi halaman web dirender WebView2 dan ti
 1. **Konten nomor satu.** Chrome browser tenang, netral, hampir tanpa warna.
 2. **Lapisan lewat terang-gelap**, bukan bayangan tebal. Makin dekat ke pengguna, makin terang.
 3. **Panel di dalam bingkai.** Sidebar menyatu dengan latar jendela; area halaman adalah panel membulat di atasnya.
-4. **Warna punya arti.** Biru = aksi/aktif, hijau = aman/selesai, kuning = peringatan, merah = bahaya.
+4. **Warna punya arti.** Pendar (kuning-hijau) = aksi/aktif, hijau = aman/selesai, jingga = peringatan, merah = bahaya, ungu = Tab Redup.
 5. **Garis tipis, sudut lembut, ruang lega.**
 6. **Kontrol sekunder muncul saat dibutuhkan** (hover atau fokus).
+7. **Cahaya = memori.** Yang aktif menyala, yang dimuat redup, yang tidur padam. Jangan memakai pendar sebagai hiasan tanpa arti.
 
 ---
 
@@ -24,44 +27,63 @@ Acuan desain untuk **UI browser saja**. Isi halaman web dirender WebView2 dan ti
 
 ### 2.1 Permukaan
 
-| Token | Gelap | Terang | Pemakaian |
-|---|---|---|---|
-| `bg.window` | `#1A1A1A` ● | `#EFEFEF` | Latar jendela, sidebar, strip tab |
-| `bg.panel` | `#171717` ● | `#FFFFFF` | Panel utama, toolbar |
-| `bg.raised` | `#262626` ● | `#F7F7F7` | Kartu, popup, menu, kotak cari tab baru |
-| `bg.control` | `#2B2B2B` ● | `#EDEDED` | Pill, kotak alamat |
-| `bg.hover` | `#272727` | `#E4E4E4` | Hover di atas `bg.window` / `bg.panel` |
-| `bg.hover.raised` | `#313131` | `#EBEBEB` | Hover di atas `bg.raised` / `bg.control` |
-| `bg.selected` | `#313031` ● | `#FFFFFF` | Tab aktif |
-| `bg.pressed` | `#3A3A3A` | `#DADADA` | Saat diklik |
+| Token | Kode | Gelap | Terang | Pemakaian |
+|---|---|---|---|---|
+| `bg.window` | `frame` | `#0F1A15` | `#E3ECDF` | Latar jendela, sidebar, strip tab |
+| `bg.panel` | `content`, `page` | `#16231D` | `#FBFDF8` | Panel utama, toolbar, latar halaman |
+| `bg.raised` | `raised` | `#1E2F27` | `#F2F7EF` | Kartu, popup, menu, kotak cari tab baru |
+| `bg.control` | `field` | `#23352C` | `#EAF1E6` | Pill, kotak alamat |
+| `bg.hover` | `hover` | `#1D2D25` | `#D8E4D4` | Hover di atas `bg.window` / `bg.panel` |
+| `bg.hover.raised` | `hover_raised` | `#294036` | `#E2EBDD` | Hover di atas `bg.raised` / `bg.control` |
+| `bg.selected` | `selected` | `#294036` | `#FFFFFF` | Tab aktif, item navigasi aktif |
+| `bg.pressed` | `press` | `#31493D` | `#C6D6C1` | Saat diklik |
 
 ### 2.2 Garis
 
-| Token | Gelap | Terang | Pemakaian |
-|---|---|---|---|
-| `line.subtle` | `#2E2E2E` ● | `#E3E3E3` | Tepi panel, pemisah toolbar |
-| `line.strong` | `#3B3B3B` ● | `#D2D2D2` | Tepi kartu, popup, input, divider dalam kartu |
+| Token | Kode | Gelap | Terang | Pemakaian |
+|---|---|---|---|---|
+| `line.subtle` | `line`, `border` | `#2C4237` | `#D3DFCF` | Tepi panel, pemisah toolbar |
+| `line.strong` | `line_strong` | `#3C5749` | `#B9CAB5` | Tepi kartu, popup, input, divider dalam kartu |
 
 ### 2.3 Teks dan ikon
 
-| Token | Gelap | Terang | Pemakaian |
-|---|---|---|---|
-| `text.primary` | `#E5E5E5` ● | `#1A1A1A` | Judul, URL, item menu |
-| `text.secondary` | `#AAAAAA` ● | `#555555` | Ikon toolbar, keterangan |
-| `text.tertiary` | `#939393` ● | `#636363` | Label grup, waktu, shortcut, placeholder |
-| `text.disabled` | `#626262` ● | `#A8A8A8` | Hanya untuk kontrol nonaktif |
+| Token | Kode | Gelap | Terang | Pemakaian |
+|---|---|---|---|---|
+| `text.primary` | `text` | `#EAF2EC` | `#14201A` | Judul, URL, item menu |
+| `text.secondary` | `dim` | `#A9BBB0` | `#43564B` | Ikon toolbar, keterangan |
+| `text.tertiary` | `tertiary` | `#8FA398` | `#56695D` | Label grup, waktu, shortcut, placeholder |
+| `text.disabled` | `faint` | `#5C7166` | `#96A69B` | Hanya untuk kontrol nonaktif |
 
 ### 2.4 Status dan aksen
 
-| Token | Gelap | Terang | Pemakaian |
-|---|---|---|---|
-| `accent` | `#0099F6` ● | `#0067B8` | Titik tab aktif, ring fokus, progres |
-| `accent.button` | `#13608E` ● | `#0067B8` | Tombol utama (teks putih) |
-| `success` | `#00DC52` ● | `#0F7A34` | Unduhan selesai |
-| `warning` | `#FFC31F` ● | `#8A5A00` | Situs tidak aman, izin |
-| `danger` | `#FF5266` | `#C4152F` | Unduhan gagal, situs berbahaya, hapus |
+| Token | Kode | Gelap | Terang | Pemakaian |
+|---|---|---|---|---|
+| `accent` | `accent` | `#E6F272` | `#2A6B4A` | Ikon aktif, ring fokus, progres |
+| `accent.button` | `accent_button` | `#E6F272` | `#24523B` | Tombol utama, toggle aktif |
+| `on.accent` | `on_accent` | `#14201A` | `#FFFFFF` | Teks dan ikon di atas `accent.button` |
+| `success` | `success` | `#5AD598` | `#0D7040` | Unduhan selesai |
+| `warning` | `warning` | `#FFB84D` | `#8A5600` | Situs tidak aman, izin |
+| `danger` | `danger` | `#FF7A70` | `#BC2F2A` | Unduhan gagal, situs berbahaya, hapus |
 
-Mode Privat: ganti `accent` menjadi `#A78BFA` (terang: `#6D45D9`) dan tampilkan pill "Privat". Jangan hanya mengandalkan warna.
+- **Teks tombol utama mode gelap sekarang gelap, bukan putih.** Putih di atas pendar tidak terbaca.
+- Hover tombol tutup jendela tetap merah `#C42B1C` dengan ikon **putih tetap**, bukan `on.accent` (di mode gelap hanya 3:1).
+- Mode terang memakai hijau tua untuk aksen karena pendar terlalu pucat di atas putih.
+
+### 2.5 Lampu status (token baru)
+
+Titik 10 px di tab dan daftar memori. Bentuknya berbeda, jadi tidak bergantung pada warna saja.
+
+| Status | Arti | Bentuk | Gelap | Terang |
+|---|---|---|---|---|
+| Nyala | tab aktif | penuh, lingkar cahaya 4 px (alfa 20%) | `#E6F272` | `#748200` |
+| Redup | dimuat, tidak dibuka | penuh, tanpa lingkar cahaya | `#98A24F` | `#748200` |
+| Tidur | tidak memakai memori | cincin 2 px, kosong | `#8FA398` | `#56695D` |
+
+### 2.6 Tab Redup (mode privat)
+
+`private` = `#211C36` gelap / `#E9E3F8` terang; `private_accent` = `#C3ADFF` gelap / `#6440C4` terang. Selalu sertakan judul "Tab Redup"; jangan hanya mengandalkan warna.
+
+Palet lengkap pada mockup gelap: bingkai `#171327`, panel `#211C36`, kartu `#2A2447`, kontrol `#2F2950`, garis `#3A3260` / `#51478A`, teks `#F0ECFB` / `#BBB1DA` / `#9F95C4`, tombol `#C3ADFF` dengan teks `#1B1530`.
 
 ---
 
@@ -77,6 +99,8 @@ Font: **Segoe UI Variable Text**, cadangan **Segoe UI**. Tidak perlu membawa fon
 | `label` | 13 / 18 | 400 | Label grup, tombol kecil |
 | `caption` | 12 / 16 | 400 | Waktu, ukuran file, tooltip |
 | `mono` | Cascadia Mono 12 | 400 | Detail teknis saja |
+
+Tulisan "Kunang" pada logo memakai Figtree Bold (lisensi SIL OFL) yang sudah diubah menjadi garis di berkas SVG. Aplikasi **tidak** membawa font Figtree.
 
 Teks terlalu panjang dipotong dengan elipsis di ujung. URL: domain `text.primary`, sisanya `text.tertiary`; domain tidak boleh terpotong dari kiri sehingga menyesatkan.
 
@@ -179,8 +203,9 @@ Minimize, maximize, dan close **mengikuti bawaan OS**: tampil dan berperilaku se
 |---|---|
 | Normal | transparan, `text.primary` |
 | Hover | `bg.hover`, muncul tombol tutup |
-| Aktif | `bg.selected` + titik `accent` 6 px di tepi kiri |
-| Tidur | favicon dan judul `text.tertiary`, ikon bulan kecil |
+| Aktif | `bg.selected` + lampu Nyala |
+| Dimuat, tidak dibuka | favicon normal + lampu Redup |
+| Tidur | favicon dan judul `text.tertiary`, lampu Tidur |
 | Memutar suara | ikon speaker di kanan, klik untuk bisukan |
 | Diseret | `bg.raised`, garis sisip 2 px `accent` |
 
@@ -215,7 +240,7 @@ Garis progres muat: 2 px `accent` di tepi bawah toolbar.
 | HTTPS | gembok `text.secondary` | tidak ada |
 | HTTP | segitiga `warning` | "Tidak aman" |
 | Sertifikat bermasalah | perisai `danger` | "Berbahaya" |
-| Halaman internal | ikon Madify | tidak ada |
+| Halaman internal | glif Kunang | tidak ada |
 
 **Daftar saran**: popup selebar kotak alamat, baris 36, maksimal 8. Isi: favicon, judul, URL `text.tertiary`. Panah atas/bawah memilih, Enter membuka, Esc menutup.
 
@@ -247,6 +272,7 @@ Meniru kartu "Git tools" di referensi.
 - Judul `title.page`.
 - Kotak cari meniru composer: tinggi 96, `bg.raised`, tepi `line.strong`, `r.2xl`. Baris atas untuk input; baris bawah: pemilih mesin cari di kiri, tombol kirim 28 x 28 `accent.button` di kanan.
 - Di bawahnya: maksimal 8 pintasan, ubin 88 x 88, `r.xl`.
+- Logo 112 di atas judul, tanpa kabut ungu lama. Wallpaper di bagian 12.5.
 
 ### 6.8 Dialog
 
@@ -263,7 +289,23 @@ Lebar 420, `bg.raised`, `r.xl`, padding 24, overlay hitam 40%. Tombol di kanan b
 | Cari di halaman | kartu 320 x 44 di kanan atas: input, "2/14", atas, bawah, tutup |
 | Pengaturan | kolom navigasi 220 + isi maksimum 680, baris minimal 48 |
 
-### 6.10 Keadaan kosong dan error
+### 6.10 Pemakaian memori
+
+Acuan: `screenshot/kunang/memori.png`.
+
+- Kiri: kartu `bg.window` lebar 440 berisi logo besar, total memori, dan jumlah tab. Lingkar cahaya logo membesar mengikuti tingkat memori 0 sampai 4 (pengganti lava).
+- Kanan: satu baris 58 per tab: lampu status, judul, batang pemakaian, angka MB. Tab tidur menampilkan lama tidur, bukan angka.
+- Tombol utama "Redupkan tab lain", tombol sekunder "Batas memori".
+
+### 6.11 Pengaturan Tampilan
+
+Acuan: `screenshot/kunang/pengaturan.png`.
+
+- Judul polos dengan mode warna (Otomatis, Gelap, Terang) di kanan. Pita judul bergradasi dihapus.
+- Enam kartu "Warna pendar" (bagian 12.4); yang terpilih bertepi 2 px warna pendarnya.
+- Wallpaper terpilih: ring 2 px dengan jarak 2 px.
+
+### 6.12 Keadaan kosong dan error
 
 Ikon 32 `text.tertiary`, satu kalimat penjelasan, satu tombol aksi. Contoh: "Belum ada unduhan". Halaman gagal dimuat: penyebab dalam bahasa biasa, tombol "Coba lagi", kode error kecil di bawah.
 
@@ -306,7 +348,7 @@ Cocokkan dengan `map_key` sebelum menambah atau mengubah.
 ## 10. Aksesibilitas
 
 - Kontras teks minimal 4,5:1; ikon dan ring fokus minimal 3:1.
-- Di atas `bg.selected` gelap, pakai `text.secondary` untuk teks kecil (`text.tertiary` hanya 4,3:1).
+- Di atas `bg.selected` gelap, pakai `text.secondary` untuk teks kecil (`text.tertiary` hanya 4,2:1).
 - Semua aksi bisa dengan keyboard; urutan fokus: sidebar, toolbar, halaman (F6 untuk lompat area).
 - Target klik minimal 24 x 24.
 - Status tidak boleh hanya dibedakan warna.
@@ -326,6 +368,7 @@ Cocokkan dengan `map_key` sebelum menambah atau mengubah.
 
 ### Urutan pengerjaan
 
+0. Untuk pergantian ke Kunang, ikuti urutan di `KUNANG.md`.
 1. Token warna, sudut, jarak.
 2. Bingkai jendela, panel, toolbar.
 3. Sidebar dan tab (vertikal, lalu horizontal).
@@ -341,3 +384,93 @@ Cocokkan dengan `map_key` sebelum menambah atau mengubah.
 - [ ] DPI 100% dan 150%
 - [ ] Popup tidak tertutup WebView2
 - [ ] Semua aksi bisa lewat keyboard
+
+---
+
+## 12. Identitas Kunang
+
+Kunang-kunang: kecil, ringan, menyala seperlunya. Tagline: **"Menyala seperlunya saja."** Kesan: tenang, hemat, hangat.
+
+"Kunang" masih **nama kerja**. Merek dagang, domain, dan nama di GitHub belum dicek.
+
+### 12.1 Berkas logo
+
+Semua di `assets/kunang/`. SVG adalah sumber; PNG dan ICO turunannya.
+
+| Berkas | Pemakaian |
+|---|---|
+| `logo-gelap.svg`, `logo-terang.svg` | Logo di latar gelap / terang |
+| `logo-pendar.svg` | Logo di atas latar pendar `#E6F272` |
+| `logo-privat.svg` | Tab Redup |
+| `logo-hitam.svg`, `logo-putih.svg` | Satu warna (cetak, watermark) |
+| `glif-gelap.svg`, `glif-terang.svg` | Ukuran di bawah 32 px: tanpa kepala, bentuk lebih tebal |
+| `status-nyala.svg`, `status-redup.svg`, `status-tidur.svg` | Tiga status cahaya |
+| `wordmark-*.svg` | Logo dan tulisan: gelap, terang, pendar, hitam, putih |
+| `ikon.svg`, `ikon-kecil.svg` | Ikon aplikasi berlatar; versi kecil untuk 32 px ke bawah |
+| `kunang.ico` | 16, 20, 24, 32, 40, 48, 64, 128, 256 |
+| `png/` | Ikon 16 sampai 512, logo 512, dan wordmark tinggi 400 |
+
+### 12.2 Warna logo
+
+| Bagian | Gelap | Terang | Di atas pendar | Tab Redup |
+|---|---|---|---|---|
+| Sayap | `#7FB79B` | `#2F5A45` | `#2F5A45` | `#6F60A8` |
+| Kepala | `#DDE8E0` | `#14201A` | `#14201A` | `#E6DFFA` |
+| Perut | `#E6F272` | `#C3D62B` | `#FFFFFF` | `#C3ADFF` |
+
+Warna logo tetap, kecuali perut yang mengikuti "warna pendar" pilihan pengguna di dalam aplikasi. Ikon aplikasi dan wordmark selalu Pendar.
+
+Aturan: ruang kosong di sekeliling minimal setengah lebar kepala; di bawah 32 px pakai glif; jangan diberi gradasi, bayangan, diputar, atau diregangkan.
+
+### 12.3 Geometri logo
+
+Kanvas 100 x 100, tiap bentuk satu warna polos. Format titik sama dengan larik di `Canvas::logo` (titik awal, lalu kelipatan tiga titik Bezier). Urutan gambar: sayap, kepala, perut.
+
+```rust
+// logo penuh (32 px ke atas); kepala = lingkaran pusat (50, 31), jari-jari 10
+const SAYAP_KIRI: [f32; 14] = [46., 50., 31., 64., 7., 52., 2., 19., 30., 12., 47., 27., 46., 50.];
+const SAYAP_KANAN: [f32; 14] = [54., 50., 69., 64., 93., 52., 98., 19., 70., 12., 53., 27., 54., 50.];
+const PERUT: [f32; 26] = [50., 45., 66., 45., 71., 58., 68., 72., 65., 86., 57., 94., 50., 98., 43., 94., 35., 86., 32., 72., 29., 58., 34., 45., 50., 45.];
+
+// glif kecil (di bawah 32 px), tanpa kepala
+const GLIF_KIRI: [f32; 14] = [48., 60., 22., 68., 0., 48., 0., 10., 34., 6., 52., 28., 48., 60.];
+const GLIF_KANAN: [f32; 14] = [52., 60., 78., 68., 100., 48., 100., 10., 66., 6., 48., 28., 52., 60.];
+const GLIF_PERUT: [f32; 26] = [50., 36., 71., 36., 78., 53., 74., 70., 70., 87., 59., 95., 50., 100., 41., 95., 30., 87., 26., 70., 22., 53., 29., 36., 50., 36.];
+```
+
+Lingkar cahaya: lingkaran pusat (50, 71), jari-jari 38 (alfa 16%) dan 50 (alfa 10%), warna pendar. Di halaman memori tambah jari-jari 62 (alfa 7%).
+
+### 12.4 Warna pendar (pengganti 12 tema gradasi)
+
+Satu warna polos, bukan gradasi. Di mode gelap menggantikan `accent` dan `accent.button`, dengan teks `#14201A`. Di mode terang hanya mengubah perut logo; `accent` tetap hijau tua.
+
+| Nama | Warna |
+|---|---|
+| Pendar (bawaan) | `#E6F272` |
+| Madu | `#FFC45C` |
+| Senja | `#FF9C85` |
+| Anggrek | `#E9A6E8` |
+| Telaga | `#7FDCE0` |
+| Bulan | `#DDE6EE` |
+
+### 12.5 Wallpaper
+
+Pemandangan datar berlapis: langit, dua bukit, rumput di kiri dan kanan. Bagian tengah dibiarkan kosong untuk logo dan kotak cari.
+
+| Nama | Langit | Bukit jauh | Bukit dekat | Rumput | Tambahan |
+|---|---|---|---|---|---|
+| Sawah malam | `#12201A` | `#1C3026` | `#0F1A15` | `#0B130F` | kunang-kunang; jumlahnya mengikuti memori |
+| Senja rawa | `#4A3350` | `#33293F` | `#211E2E` | `#15151F` | matahari `#FF9C85` |
+| Pagi berkabut | `#CFE0CF` | `#A9C6AE` | `#7BA389` | `#3F6B55` | matahari `#F4F7B8` |
+| Beranda terang | `#EDF5E6` | `#D5E6C9` | `#B9D3AE` | `#8DB386` | matahari `#F4F7B8` |
+
+### 12.6 Istilah
+
+| Lama | Baru |
+|---|---|
+| Tab Bara | Tab Redup |
+| Hangus dalam {} menit | Padam dalam {} menit |
+| Padamkan tab lain | Redupkan tab lain |
+| Kawah Hidup | Sawah Hidup |
+| Tema | Warna pendar |
+| Khas Madify | Khas Kunang |
