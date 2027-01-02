@@ -520,6 +520,16 @@ pub(crate) mod tests;
 
 pub(crate) use commands::key_to_cmd;
 pub(crate) use commands::map_key;
+/// Simpan teks kotak alamat tiruan (dipakai lapisan jendela Linux saat pengguna mengetik).
+///
+/// Di Windows kotak EDIT milik OS yang menyimpan teksnya; di Linux tidak ada EDIT,
+/// jadi lapisan jendela memakai fungsi ini supaya `App::edit_text` membacanya.
+pub(crate) fn set_teks_kotak_alamat(s: &str) {
+    let h = APP.with(|a| a.borrow().as_ref().map(|a| a.edit));
+    if let Some(h) = h {
+        crate::plat::win::set_teks_jendela(h, s);
+    }
+}
 pub(crate) use layout::{Colors, Fonts, NOTICE, colors};
 pub(crate) use modal::{run_modal, when, win_text};
 #[cfg(test)]

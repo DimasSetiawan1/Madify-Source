@@ -664,28 +664,108 @@ pub fn LoadIconW(_inst: Option<HINSTANCE>, _nama: PCWSTR) -> Result<HICON> {
     Ok(HICON::default())
 }
 
-/// Tampilkan atau sembunyikan jendela; di sini tidak ada yang berubah.
-pub fn ShowWindow(_h: HWND, _cara: SHOW_WINDOW_CMD) -> BOOL {
-    BOOL::FALSE
+/// Tampilkan atau sembunyikan jendela; di Linux diteruskan ke lapisan jendela.
+pub fn ShowWindow(_h: HWND, cara: SHOW_WINDOW_CMD) -> BOOL {
+    if ada_jendela() {
+        kirim_jendela(JendelaHook::Tampilkan { cara: cara.0 });
+        BOOL::TRUE
+    } else {
+        BOOL::FALSE
+    }
 }
 
-/// Pindahkan dan ubah ukuran jendela; di sini tidak ada yang berubah.
-pub fn SetWindowPos(_h: HWND, _sisip: Option<HWND>, _x: i32, _y: i32, _w: i32, _h2: i32, _flag: u32) -> BOOL {
+/// Pindahkan dan ubah ukuran jendela; di Linux diteruskan ke lapisan jendela.
+pub fn SetWindowPos(h: HWND, _sisip: Option<HWND>, x: i32, y: i32, w: i32, h2: i32, flag: u32) -> BOOL {
+    // `SWP_NOMOVE`/`SWP_NOSIZE` menyatakan komponen yang tidak berubah.
+    let (nx, ny) = if flag & SWP_NOMOVE != 0 { (0, 0) } else { (x, y) };
+    let (nw, nh) = if flag & SWP_NOSIZE != 0 { (0, 0) } else { (w, h2) };
+    // Hanya jendela utama yang punya wujud nyata di Linux; popup dan anak digambar
+    // di dalam bingkai oleh `App::paint`.
+    if !h.is_invalid() && h == MAIN_LINUX.with(|m| m.get()) {
+        kirim_jendela(JendelaHook::Pindah { x: nx, y: ny, w: nw, h: nh });
+    }
     BOOL::TRUE
 }
 
-/// Minta jendela digambar ulang; di sini tidak ada yang digambar.
-pub fn InvalidateRect(_h: Option<HWND>, _r: Option<&crate::plat::Rect>, _hapus: bool) -> BOOL {
+// Jendela utama Linux; dipakai untuk menyaring `SetWindowPos`/`DestroyWindow`.
+thread_local! {
+    static MAIN_LINUX: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
+}
+
+/// Catat pegangan jendela utama Linux (dipanggil `main_linux.rs`).
+pub fn atur_jendela_utama(h: HWND) {
+    MAIN_LINUX.with(|m| m.set(h));
+}
+
+/// Minta jendela digambar ulang; di Linux diteruskan ke lapisan jendela.
+pub fn InvalidateRect(h: Option<HWND>, _r: Option<&crate::plat::Rect>, _hapus: bool) -> BOOL {
+    // Kotak EDIT tiruan dan jendela utama sama-sama digambar oleh `App::paint`,
+    // jadi satu permintaan gambar ulang sudah cukup.
+    let _ = h;
+    kirim_jendela(JendelaHook::GambarUlang);
     BOOL::TRUE
 }
 
-/// Kirim pesan ke jendela; di sini tidak ada penerima, nilai balik nol.
-pub fn SendMessageW(_h: HWND, _pesan: u32, _wp: Option<WPARAM>, _lp: Option<LPARAM>) -> LRESULT {
-    0
+/// Kirim pesan ke jendela; di Linux hanya pesan EDIT yang dikenali.
+pub fn SendMessageW(h: HWND, pesan: u32, wp: Option<WPARAM>, lp: Option<LPARAM>) -> LRESULT {
+    if !ada_jendela() {
+        return 0;
+    }
+    match pesan {
+        // EM_SETSEL: `wp` = awal, `lp` = akhir (satuan UTF-16). -1 di akhir berarti
+        // seleksi sampai ujung teks.
+        0x00B1 => {
+            let awal = wp.map_or(0, |w| w.0 as isize).max(0) as usize;
+            let n = teks_jendela(h).encode_utf16().count();
+            let akhir = lp.map_or(0, |l| l.0);
+            let akhir = if akhir < 0 { n } else { (akhir as usize).min(n) };
+            kirim_jendela(JendelaHook::PilihTeks { awa: awal.min(n), akh: akhir });
+            0
+        }
+        // EM_GETSEL: tulis awal/akhir ke penunjuk di `wp`/`lp`.
+        0x00B0 => {
+            let (a, b) = seleksi_teks();
+            if let Some(p) = wp.map(|w| w.0 as *mut u32) {
+                if !p.is_null() {
+                    unsafe { *p = a };
+                }
+            }
+            if let Some(p) = lp.map(|l| l.0 as *mut u32) {
+                if !p.is_null() {
+                    unsafe { *p = b };
+                }
+            }
+            ((a as isize) << 16) | b as isize
+        }
+        // WM_SETTEXT: `lp` menunjuk string UTF-16 berakhiran nol.
+        0x000C => {
+            if let Some(p) = lp.map(|l| l.0 as *const u16) {
+                if !p.is_null() {
+                    let mut n = 0usize;
+                    while unsafe { *p.add(n) } != 0 {
+                        n += 1;
+                    }
+                    let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, n) });
+                    set_teks_jendela(h, &s);
+                    return 1;
+                }
+            }
+            0
+        }
+        _ => 0,
+    }
 }
 
-/// Kirim pesan tanpa menunggu; di sini tidak ada penerima.
-pub fn PostMessageW(_h: Option<HWND>, _pesan: u32, _wp: WPARAM, _lp: LPARAM) -> BOOL {
+/// Kirim pesan tanpa menunggu; di Linux pesan aplikasi diteruskan ke antrean.
+pub fn PostMessageW(_h: Option<HWND>, pesan: u32, _wp: WPARAM, _lp: LPARAM) -> BOOL {
+    // `post()` memanggil ini setiap kali kejadian masuk antrean, sedangkan penangan
+    // jembatan bisa memanggil `post()` lagi: pesan `WM_DRAIN` tidak perlu diteruskan
+    // (antreannya sudah diisi), cuma pesan dari thread lain (`WM_SCENE`, `WM_UPDATE`, ...)
+    // yang berguna. `WM_DRAIN` justru sumber rekursi tak berujung bila diteruskan.
+    // `app::WM_DRAIN` = `WM_APP + 1`.
+    if pesan != WM_APP + 1 && ada_jendela() {
+        kirim_jendela(JendelaHook::Post { pesan });
+    }
     BOOL::TRUE
 }
 
@@ -724,85 +804,134 @@ pub fn GetClientRect(_h: HWND, r: &mut crate::plat::Rect) -> BOOL {
     BOOL::TRUE
 }
 
-/// Ambil persegi jendela di layar; di sini persegi kosong.
-pub fn GetWindowRect(_h: HWND, r: &mut crate::plat::Rect) -> BOOL {
+/// Posisi jendela terakhir; di sini kosong.
+pub fn GetWindowRect(h: HWND, r: &mut crate::plat::Rect) -> BOOL {
+    if ada_jendela() && h == MAIN_LINUX.with(|m| m.get()) {
+        let b = kirim_jendela(JendelaHook::Tanya);
+        *r = b.rect;
+        return BOOL::TRUE;
+    }
     *r = crate::plat::Rect::default();
     BOOL::TRUE
 }
 
-/// Ubah koordinat layar menjadi klien; di sini tidak ada perubahan.
-pub fn ScreenToClient(_h: HWND, _p: &mut crate::plat::Point) -> BOOL {
+/// Ubah koordinat layar menjadi klien; di Linux memakai posisi jendela nyata.
+pub fn ScreenToClient(h: HWND, p: &mut crate::plat::Point) -> BOOL {
+    if ada_jendela() && h == MAIN_LINUX.with(|m| m.get()) {
+        let b = kirim_jendela(JendelaHook::Tanya);
+        p.x -= b.rect.left;
+        p.y -= b.rect.top;
+    }
     BOOL::TRUE
 }
 
-/// Ubah koordinat klien menjadi layar; di sini tidak ada perubahan.
-pub fn ClientToScreen(_h: HWND, _p: &mut crate::plat::Point) -> BOOL {
+/// Ubah koordinat klien menjadi layar; di Linux memakai posisi jendela nyata.
+pub fn ClientToScreen(h: HWND, p: &mut crate::plat::Point) -> BOOL {
+    if ada_jendela() && h == MAIN_LINUX.with(|m| m.get()) {
+        let b = kirim_jendela(JendelaHook::Tanya);
+        p.x += b.rect.left;
+        p.y += b.rect.top;
+    }
     BOOL::TRUE
 }
 
-/// Posisi kursor; di sini dianggap di pojok kiri atas.
+/// Posisi kursor; di Linux dari posisi tetikus terakhir yang diketahui.
 pub fn GetCursorPos(p: &mut crate::plat::Point) -> BOOL {
+    if ada_jendela() {
+        let b = kirim_jendela(JendelaHook::Tanya);
+        *p = crate::plat::Point { x: b.kursor.0, y: b.kursor.1 };
+        return BOOL::TRUE;
+    }
     *p = crate::plat::Point::default();
     BOOL::TRUE
 }
 
-/// Jendela yang sedang fokus; di sini kosong.
+/// Jendela yang sedang fokus; di Linux dari status lapisan jendela.
 pub fn GetFocus() -> HWND {
-    HWND::default()
+    FOKUS.with(|f| f.get())
 }
 
-/// Beri fokus ke jendela; di sini tidak ada yang berubah.
-pub fn SetFocus(_h: Option<HWND>) -> HWND {
-    HWND::default()
+/// Beri fokus ke jendela; di Linux diteruskan ke lapisan jendela.
+pub fn SetFocus(h: Option<HWND>) -> HWND {
+    let lama = FOKUS.with(|f| f.replace(h.unwrap_or_default()));
+    if let Some(h) = h {
+        if !h.is_invalid() {
+            kirim_jendela(JendelaHook::Fokus { h: h.0 as usize });
+        }
+    }
+    lama
 }
 
-/// Jendela yang sedang aktif; di sini kosong.
+/// Jendela yang sedang aktif; di Linux dari status lapisan jendela.
 pub fn GetForegroundWindow() -> HWND {
-    HWND::default()
+    DEPAN.with(|d| d.get())
 }
 
-/// Aktifkan jendela; di sini tidak ada yang berubah.
-pub fn SetForegroundWindow(_h: HWND) -> BOOL {
+/// Aktifkan jendela; di Linux diteruskan ke lapisan jendela.
+pub fn SetForegroundWindow(h: HWND) -> BOOL {
+    atur_depan(h);
     BOOL::TRUE
 }
 
-/// Tahan input ke jendela; di sini tidak ada yang berubah.
-pub fn SetCapture(_h: HWND) -> HWND {
-    HWND::default()
+/// Tahan input ke jendela; di Linux diingat saja.
+pub fn SetCapture(h: HWND) -> HWND {
+    let lama = TANGKAP.with(|t| t.replace(h));
+    lama
 }
 
 /// Lepas tahanan input; di sini tidak ada yang berubah.
 pub fn ReleaseCapture() -> BOOL {
+    TANGKAP.with(|t| t.set(HWND::default()));
     BOOL::TRUE
 }
 
-/// Musnahkan jendela; di sini tidak ada yang berubah.
-pub fn DestroyWindow(_h: HWND) -> BOOL {
+/// Musnahkan jendela; di Linux menutup jendela utama.
+pub fn DestroyWindow(h: HWND) -> BOOL {
+    if ada_jendela() && h == MAIN_LINUX.with(|m| m.get()) {
+        kirim_jendela(JendelaHook::Musnah);
+        return BOOL::TRUE;
+    }
     BOOL::TRUE
 }
 
-/// Apakah jendela tampak; di sini selalu salah.
-pub fn IsWindowVisible(_h: HWND) -> BOOL {
-    BOOL::FALSE
+/// Apakah jendela tampak; di Linux kotak alamat selalu tampak bila bukan jendela utama.
+pub fn IsWindowVisible(h: HWND) -> BOOL {
+    if ada_jendela() && h == MAIN_LINUX.with(|m| m.get()) {
+        return BOOL::TRUE;
+    }
+    BOOL::TRUE
 }
 
-/// Apakah jendela sedang diperbesar; di sini selalu salah.
+/// Apakah jendela sedang diperbesar; di Linux dari status lapisan jendela.
 pub fn IsZoomed(_h: HWND) -> BOOL {
-    BOOL::FALSE
+    BOOL::from(DIPERBESAR.with(|d| d.get()))
 }
 
-/// Status tombol papan ketik; di sini tidak ada yang ditekan.
-pub fn GetKeyState(_vk: i32) -> i16 {
+/// Status tombol papan ketik; di Linux dari tombol yang sedang ditekan.
+pub fn GetKeyState(vk: i32) -> i16 {
+    if ada_jendela() && tombol_ditekan(vk as u16) {
+        -1
+    } else {
+        0
+    }
+}
+
+/// Nyalakan pewaktu; di Linux diteruskan ke lapisan jendela (kembali id, 0 = gagal).
+pub fn SetTimer(_h: Option<HWND>, id: usize, ms: u32, _proc: Option<*const c_void>) -> usize {
+    if ada_jendela() {
+        let b = kirim_jendela(JendelaHook::Pewaktu { id, ms });
+        if b.pewaktu_hidup {
+            return id;
+        }
+    }
     0
 }
 
-/// Nyalakan pewaktu; di sini tidak ada pewaktu.
-pub fn SetTimer(_h: Option<HWND>, _id: usize, _ms: u32, _proc: Option<*const c_void>) -> usize {
-    0
-}
-
-/// Matikan pewaktu; di sini tidak ada pewaktu.
-pub fn KillTimer(_h: Option<HWND>, _id: usize) -> BOOL {
+/// Matikan pewaktu; di Linux diteruskan ke lapisan jendela.
+pub fn KillTimer(_h: Option<HWND>, id: usize) -> BOOL {
+    if ada_jendela() {
+        kirim_jendela(JendelaHook::Pewaktu { id, ms: 0 });
+    }
     BOOL::TRUE
 }
 
@@ -855,8 +984,12 @@ fn waktu_lokal() -> SYSTEMTIME {
     }
 }
 
-/// Tampilkan kotak pesan; di sini pesannya ditulis ke stderr.
+/// Tampilkan kotak pesan; di Linux diteruskan ke lapisan jendela, tanpa jendela ditulis ke stderr.
 pub fn MessageBoxW(_h: Option<HWND>, teks: &HSTRING, _judul: PCWSTR, _gaya: u32) -> i32 {
+    if ada_jendela() {
+        kirim_jendela(JendelaHook::Pesan { teks: teks.to_string() });
+        return 1;
+    }
     eprintln!("{teks}");
     1
 }
@@ -871,7 +1004,7 @@ pub fn MonitorFromRect(_r: &crate::plat::Rect, _flag: u32) -> HMONITOR {
     HMONITOR::default()
 }
 
-/// Info monitor; di sini seluruh layar dianggap 1920x1080.
+/// Info monitor; di Linux seluruh layar dianggap 1920x1080 (pemisah samping tak terlihat).
 pub fn GetMonitorInfoW(_m: HMONITOR, mi: &mut MONITORINFO) -> BOOL {
     mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
     mi.rcMonitor = crate::plat::Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
@@ -879,42 +1012,79 @@ pub fn GetMonitorInfoW(_m: HMONITOR, mi: &mut MONITORINFO) -> BOOL {
     BOOL::TRUE
 }
 
-/// Nilai atribut jendela; di sini nol.
+/// Nilai atribut jendela; di Linux hanya gaya yang diingat.
 pub fn GetWindowLongPtrW(_h: HWND, _idx: i32) -> isize {
-    0
+    GAYA.with(|g| g.get())
 }
 
-/// Setel atribut jendela; di sini nol.
-pub fn SetWindowLongPtrW(_h: HWND, _idx: i32, _nilai: isize) -> isize {
-    0
+/// Setel atribut jendela; di Linux hanya gaya yang diingat.
+pub fn SetWindowLongPtrW(_h: HWND, _idx: i32, nilai: isize) -> isize {
+    GAYA.with(|g| g.replace(nilai))
 }
 
-/// Posisi jendela terakhir; di sini kosong.
-pub fn GetWindowPlacement(_h: HWND, wp: &mut WINDOWPLACEMENT) -> Result<()> {
+thread_local! {
+    /// Gaya jendela utama tiruan (`GWL_STYLE`); dibaca `apply_fullscreen`.
+    static GAYA: std::cell::Cell<isize> = const { std::cell::Cell::new(WS_OVERLAPPEDWINDOW.0 as isize) };
+}
+
+/// Posisi jendela terakhir; di Linux dari lapisan jendela.
+pub fn GetWindowPlacement(h: HWND, wp: &mut WINDOWPLACEMENT) -> Result<()> {
     wp.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
+    if ada_jendela() && h == MAIN_LINUX.with(|m| m.get()) {
+        let b = kirim_jendela(JendelaHook::Tanya);
+        wp.rcNormalPosition = b.rect;
+        wp.showCmd = if b.diperbesar { SW_SHOWMAXIMIZED.0 as u32 } else { SW_SHOWNORMAL.0 as u32 };
+    }
     Ok(())
 }
 
-/// Pasang posisi jendela; di sini tidak ada yang berubah.
-pub fn SetWindowPlacement(_h: HWND, _wp: &WINDOWPLACEMENT) -> Result<()> {
+/// Pasang posisi jendela; di Linux jendela utama dipindah sungguhan.
+pub fn SetWindowPlacement(h: HWND, wp: &WINDOWPLACEMENT) -> Result<()> {
+    if ada_jendela() && h == MAIN_LINUX.with(|m| m.get()) {
+        let r = wp.rcNormalPosition;
+        if r.right > r.left + 200 && r.bottom > r.top + 200 {
+            kirim_jendela(JendelaHook::Pindah { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top });
+        }
+    }
     Ok(())
 }
 
-/// Teks jendela; di sini kosong.
-pub fn GetWindowTextW(_h: HWND, buf: &mut [u16]) -> i32 {
+/// Teks jendela; di Linux dibaca dari teks tiruan yang diisi `SetWindowTextW`.
+pub fn GetWindowTextW(h: HWND, buf: &mut [u16]) -> i32 {
+    if ada_jendela() {
+        let s: Vec<u16> = teks_jendela(h).encode_utf16().collect();
+        let n = s.len().min(buf.len().saturating_sub(1));
+        buf[..n].copy_from_slice(&s[..n]);
+        if let Some(x) = buf.get_mut(n) {
+            *x = 0;
+        }
+        return n as i32;
+    }
     if let Some(sel) = buf.first_mut() {
         *sel = 0;
     }
     0
 }
 
-/// Panjang teks jendela; di sini nol.
-pub fn GetWindowTextLengthW(_h: HWND) -> i32 {
+/// Panjang teks jendela; di sini panjang teks tiruan (0 bila tidak ada jendela).
+pub fn GetWindowTextLengthW(h: HWND) -> i32 {
+    if ada_jendela() {
+        return teks_jendela(h).encode_utf16().count() as i32;
+    }
     0
 }
 
-/// Ganti teks jendela; di sini tidak ada yang berubah.
-pub fn SetWindowTextW(_h: HWND, _teks: impl Into<PCWSTR>) -> BOOL {
+/// Ganti teks jendela; di Linux disimpan supaya `GetWindowTextW` membacanya.
+pub fn SetWindowTextW(h: HWND, teks: impl Into<PCWSTR>) -> BOOL {
+    if ada_jendela() {
+        let p: PCWSTR = teks.into();
+        let s = baca_lebar(p);
+        set_teks_jendela(h, &s);
+        // Judul jendela utama ikut berubah; jendela lain (EDIT) hanya isi teks tiruan.
+        if h == MAIN_LINUX.with(|m| m.get()) {
+            kirim_jendela(JendelaHook::Judul { teks: s });
+        }
+    }
     BOOL::TRUE
 }
 
@@ -1055,4 +1225,190 @@ pub fn GetLastError() -> u32 {
 /// Galat umum untuk fungsi yang belum ada di OS ini.
 pub fn gagal() -> crate::plat::Error {
     crate::plat::Error("Lapisan jendela belum tersedia di sistem ini.".into())
+}
+
+// ---- Jembatan ke lapisan jendela Linux (L9) ----
+//
+// Kode `app`, `ui`, dan `services` memanggil fungsi Win32 seperti `SetTimer`,
+// `ShowWindow`, atau `GetKeyState`. Di Linux tidak ada Win32, jadi fungsi tipe
+// jendela itu diteruskan ke penangan yang dipasang `main_linux.rs`. Bila tidak
+// ada yang memasang (test, CLI), semuanya tetap no-op seperti sebelumnya.
+//
+// Penangan menerima `JendelaHook` dan membalas `JendelaBalas`; status yang sering
+// ditanya (`GetFocus`, `IsZoomed`, teks kotak alamat, posisi kursor) ada di
+// variabel thread-local di bawah supaya pembacanya tidak perlu bertukar pesan.
+
+thread_local! {
+    /// Penangan jendela Linux; kosong bila tidak ada jendela (test, CLI).
+    static JENDELA_HOOK: std::cell::RefCell<Option<Box<dyn Fn(JendelaHook) -> JendelaBalas>>> =
+        const { std::cell::RefCell::new(None) };
+    /// Status tombol papan ketik yang sedang ditekan (indeks = virtual-key).
+    static TOMBOL_TEKAN: std::cell::RefCell<std::collections::HashSet<u16>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+    /// Jendela yang sedang memegang fokus keyboard (`GetFocus`).
+    static FOKUS: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
+    /// Jendela yang sedang aktif di lapisan jendela (`GetForegroundWindow`).
+    static DEPAN: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
+    /// Jendela yang sedang menangkap tetikus (`SetCapture`).
+    static TANGKAP: std::cell::Cell<HWND> = const { std::cell::Cell::new(HWND(std::ptr::null_mut())) };
+    /// Apakah jendela utama sedang diperbesar (`IsZoomed`).
+    static DIPERBESAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Teks tiap jendela tiruan: judul utama dan isi kotak EDIT.
+    static TEKS: std::cell::RefCell<std::collections::HashMap<HWND, Vec<u16>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Permintaan dari kode `app`/`ui` ke lapisan jendela Linux.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JendelaHook {
+    /// Tinggikan/lewati jendela utama; `cara` = konstanta `SW_*`.
+    Tampilkan { cara: i32 },
+    /// Jendela utama diminta ditutup.
+    Tutup,
+    /// Pasang pewaktu; `ms` nol mematikan pewaktu.
+    Pewaktu { id: usize, ms: u32 },
+    /// Gambar ulang diminta (`InvalidateRect`).
+    GambarUlang,
+    /// Jendela pindah/berubah ukuran (`SetWindowPos` dengan posisi atau ukuran).
+    Pindah { x: i32, y: i32, w: i32, h: i32 },
+    /// Sendirikan jendela utama (layar penuh); benar = penuh.
+    LayarPenuh { on: bool },
+    /// Pesan ke antrean aplikasi (`PostMessageW`): `pesan` = `WM_*` (mis. `WM_SCENE`).
+    Post { pesan: u32 },
+    /// Kotak pesan (`MessageBoxW`); `teks` sudah diterjemahkan.
+    Pesan { teks: String },
+    /// Pilih berkas gambar untuk wallpaper (`GetOpenFileNameW`).
+    PilihBerkas,
+    /// Tutup jendela utama (`DestroyWindow`).
+    Musnah,
+    /// Tanya status jendela (posisi, kursor, teks) untuk `GetWindowRect`/`GetCursorPos`.
+    Tanya,
+    /// Judul jendela utama diganti (`SetWindowTextW`).
+    Judul { teks: String },
+    /// Fokus keyboard pindah ke jendela tiruan `h` (0 = jendela utama).
+    Fokus { h: usize },
+    /// Seleksi teks di kotak alamat (awal, akhir; satuan UTF-16).
+    PilihTeks { awa: usize, akh: usize },
+}
+
+/// Balasan atas permintaan lapisan jendela.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct JendelaBalas {
+    /// Apakah jendela utama sedang diperbesar (untuk `IsZoomed`).
+    pub diperbesar: bool,
+    /// Apakah pewaktu dengan id itu sekarang hidup.
+    pub pewaktu_hidup: bool,
+    /// Persegi jendela utama di layar (`GetWindowRect`).
+    pub rect: crate::plat::Rect,
+    /// Posisi kursor terakhir di layar.
+    pub kursor: (i32, i32),
+    /// Teks kotak alamat tiruan (dari `GetWindowTextW`).
+    pub teks: String,
+}
+
+impl JendelaBalas {
+    pub const fn ya() -> Self {
+        Self {
+            diperbesar: false,
+            pewaktu_hidup: true,
+            rect: crate::plat::Rect { left: 0, top: 0, right: 0, bottom: 0 },
+            kursor: (0, 0),
+            teks: String::new(),
+        }
+    }
+}
+
+/// Pasang penangan jendela (dipanggil `main_linux.rs` setelah jendela dibuat).
+pub fn pasang_jendela(f: Box<dyn Fn(JendelaHook) -> JendelaBalas>) {
+    JENDELA_HOOK.with(|h| *h.borrow_mut() = Some(f));
+}
+
+/// Lepas penangan jendela (dipanggil saat jendela ditutup).
+pub fn lepas_jendela() {
+    JENDELA_HOOK.with(|h| *h.borrow_mut() = None);
+}
+
+/// Kirim permintaan ke lapisan jendela; balikannya default bila tidak ada jendela.
+pub fn kirim_jendela(p: JendelaHook) -> JendelaBalas {
+    JENDELA_HOOK.with(|h| h.borrow().as_ref().map_or(JendelaBalas::default(), |f| f(p)))
+}
+
+/// Apakah ada lapisan jendela yang terpasang (bukan test/CLI).
+pub fn ada_jendela() -> bool {
+    JENDELA_HOOK.with(|h| h.borrow().is_some())
+}
+
+/// Catat tombol papan ketik yang ditekan/dilepas (dipanggil `main_linux.rs`).
+pub fn tekan_tombol(vk: u16, turun: bool) {
+    TOMBOL_TEKAN.with(|t| {
+        let mut t = t.borrow_mut();
+        if turun {
+            t.insert(vk);
+        } else {
+            t.remove(&vk);
+        }
+    });
+}
+
+/// Apakah tombol papan ketik itu sedang ditekan.
+pub fn tombol_ditekan(vk: u16) -> bool {
+    TOMBOL_TEKAN.with(|t| t.borrow().contains(&vk))
+}
+
+/// Catat jendela yang memegang fokus (`SetFocus`).
+pub fn atur_fokus(h: HWND) {
+    FOKUS.with(|f| f.set(h));
+}
+
+/// Catat jendela yang aktif (`GetForegroundWindow`).
+pub fn atur_depan(h: HWND) {
+    DEPAN.with(|f| f.set(h));
+}
+
+/// Catat jendela yang menangkap tetikus.
+pub fn atur_tangkapan(h: HWND) {
+    TANGKAP.with(|t| t.set(h));
+}
+
+/// Catat status perbesar jendela utama (`IsZoomed`).
+pub fn atur_diperbesar(on: bool) {
+    DIPERBESAR.with(|d| d.set(on));
+}
+
+/// Teks sebuah jendela tiruan; mendukung satu isian pengganti `{}` bila `isi` ada.
+///
+/// Teks jendela di Windows bisa memuat isian (`%1`), di sini cukup satu nilai
+/// yang diletakkan di semua `{}` — dipakai judul jendela dan kotak kecil.
+pub fn set_teks_jendela(h: HWND, teks: &str) {
+    let v: Vec<u16> = teks.encode_utf16().collect();
+    TEKS.with(|t| {
+        t.borrow_mut().insert(h, v);
+    });
+}
+
+/// Ambil teks jendela tiruan; kosong bila jendela itu tidak punya teks.
+pub fn teks_jendela(h: HWND) -> String {
+    TEKS.with(|t| {
+        let t = t.borrow();
+        let v = t.get(&h).map_or(&[][..], Vec::as_slice);
+        String::from_utf16_lossy(v)
+    })
+}
+
+thread_local! {
+    /// Rentang teks terseleksi di kotak alamat tiruan (awal, akhir; satuan UTF-16).
+    static SELEKSI: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// Rentang teks terseleksi di kotak alamat saat ini.
+pub fn seleksi_teks() -> (u32, u32) {
+    SELEKSI.with(|s| {
+        let (a, b) = s.get();
+        (a as u32, b as u32)
+    })
+}
+
+/// Setel rentang teks terseleksi di kotak alamat (dipanggil `main_linux.rs`).
+pub fn atur_seleksi(a: usize, b: usize) {
+    SELEKSI.with(|s| s.set((a, b)));
 }
