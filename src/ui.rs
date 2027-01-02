@@ -13,8 +13,6 @@ mod chrome;
 mod widgets;
 pub mod tokens;
 
-/// Token desain (warna, radius, jarak) ada di `ui/tokens.rs`, tersedia lewat `super::*`.
-
 /// Warna aksen polos (satu warna) untuk teks dan ikon aktif.
 /// Mengikuti token `accent` di `ui/tokens.rs` (biru di mode normal, ungu di mode privat).
 pub fn accent_of(dark: bool, _theme: usize) -> u32 {
