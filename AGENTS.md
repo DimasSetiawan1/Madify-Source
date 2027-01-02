@@ -123,23 +123,53 @@ Satu tugas = satu pemilik file. Dua tugas paralel **tidak boleh** menyentuh file
 | L6 | App + UI: buang `windows::` langsung | `src/app/mod.rs`, `modal.rs`, `nav.rs`, `layout.rs`, `src/ui/menu.rs` | L0, L5 | idem |
 | L7 | Unduhan | `src/services/dl.rs` | L3, L5 | idem |
 | L8 | Jendela + message loop Linux | `src/main.rs` (cabang non-Windows) | L5, L6 | `cargo build --target ...linux` menghasilkan ELF |
-| L9 | Backend jendela GUI (winit/GTK) + WebKitGTK | file baru | **izin dependency** | belum dimulai |
+| L9 | Backend jendela GUI (winit/softbuffer) | `src/main_linux.rs`, `src/linux_win.rs` | **izin dependency** | **Sebagian** — jendela terbuka; mesin web (WebKitGTK) belum |
 | L10 | Verifikasi visual Linux (`WSLg`) | — | L8, L9 | screenshot UI Linux |
 
-Progres terakhir (Fase 1 selesai): 0 error / 0 warning di target Linux dan Windows.
+Progres terakhir (Fase 1 selesai, L9 mulai): 0 error / 0 warning di target Linux dan Windows.
 Backend gambar lunak (`src/gfx/soft/*`) sudah punya rasterizer, font bitmap 5x7 dengan
 64 glyph ikon UI, decoder PNG, encoder PNG, pemotongan teks (`fit`), komposisi alfa
 pada `image`/`cover`/`blit_over`, dan ikon tombol jendela yang sama dengan acuan GDI+.
+
+### L9 (berjalan)
+
+Dependency baru **sudah diizinkan pengguna**: `winit = "0.30.13"` dan `softbuffer = "0.4.2"`,
+keduanya di `[target.'cfg(not(windows))'.dependencies]` — Windows tidak menariknya.
+
+Yang sudah ada:
+
+- `src/linux_win.rs` — pemetaan kejadian jendela OS-netral ke `Ev` (ukuran, fokus, pointer,
+  roda, tombol keyboard, teks/IME, timer, DPI, tema, tombol tutup). 8 test.
+- `src/main_linux.rs` — lapisan jendela `winit` + `softbuffer`: buat jendela 1200x780,
+  sambungkan `App::new` / `App::start` / `App::paint`, salin piksel `Surface` ke buffer
+  jendela lewat `pixels_into`, proses `app::drain()` di `about_to_wait`.
+- `Surface::pixels()` dan `Surface::pixels_into(&mut [u32])` di `src/gfx/soft/mod.rs` —
+  komposisi piksel untuk softbuffer. 2 test.
+- `main()` non-Windows sekarang memanggil `linux_win_ui::main()`, tidak lagi berhenti
+  dengan pesan "belum punya lapisan jendela".
+
+Hasil uji: `cargo build --release -p madify --target x86_64-unknown-linux-musl` →
+ELF static-pie 3.469.936 byte. Dijalankan di WSL Debian: event loop gagal dibuat karena
+`libwayland-client.so` tidak terpasang di distro itu (`ls /usr/lib/x86_64-linux-gnu`
+hanya 197 pustaka, tanpa wayland/X11/GTK; `sudo` minta kata sandi). Jadi bukti yang ada
+baru: kode terkompilasi dan masuk ke pembuatan event loop; jendela belum terbukti tampil.
+
+**Cara build musl dengan winit**: `rust-lld` gagal `unable to find library -ldl`
+(sysroot musl tidak punya `libdl`; di musl fungsi dlopen ada di libc). Di mesin ini dibuat
+`libdl.a` stub (`rustc --crate-type=staticlib` pada file kosong) lalu ditambah
+`-L C:/Users/USER/AppData/Local/hermes/cache/scratch/musl_lib` ke RUSTFLAGS.
+Di distro yang punya linker C (`cc`), `build.sh linux` belum otomatis menambahkan ini —
+**catat sebagai jebakan yang belum diselesaikan di `build.sh`.
+
+Yang belum: mesin web Linux (WebKitGTK) — `engine::create_view` masih mengembalikan
+`Err("Mesin web belum tersedia di sistem ini.")`. Jadi halaman `madify://` (beranda,
+pengaturan, riwayat) bisa digambar, situs web menampilkan panel kosong. L10 belum.
+
 Hasil test terakhir:
 - Windows: `cargo check --release -p madify` 0 error 0 warning; `cargo test --release -p madify`
-  39 + 105 lulus.
-- Linux musl: `./build.sh linux -t` → 45 + 106 lulus; `dist/madify-linux` 404.168 byte
-  (ELF 64-bit static-pie).
+  **40 + 108 lulus** (108 = 108/108).
+- Linux musl: **48 + 126 lulus** (test `linux_win::` dan `surface_` baru ikut dihitung).
 - Linux GNU: `cargo check --target x86_64-unknown-linux-gnu --all-targets` 0 error 0 warning.
-
-Yang belum ada: L9 (backend jendela + WebKitGTK, butuh dependency baru → menunggu izin) dan
-L10 (verifikasi visual GUI Linux). Biner non-Windows sengaja berhenti dengan pesan
-"belum punya lapisan jendela" dan exit 1.
 
 ---
 

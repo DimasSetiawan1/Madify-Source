@@ -26,6 +26,16 @@ mod plat;
 mod lang;
 mod ipc;
 
+/// Lapisan jendela Linux (L9). Bagian yang OS-netral — pemetaan kejadian,
+/// perintah tombol jendela — bisa diuji tanpa display; lihat `linux_win.rs`.
+#[cfg(not(windows))]
+mod linux_win;
+
+/// Jendela Linux di atas `winit` + `softbuffer` (L9).
+#[cfg(not(windows))]
+#[path = "main_linux.rs"]
+mod linux_win_ui;
+
 #[cfg(windows)]
 #[path = "main_win.rs"]
 mod win;
@@ -64,11 +74,5 @@ fn main() {
 
 #[cfg(not(windows))]
 fn main() {
-    // Lapisan jendela Linux (winit/GTK) dan mesin webnya belum ditambahkan,
-    // jadi lebih jujur berhenti dengan pesan jelas daripada membuka jendela kosong.
-    eprintln!(
-        "Madify untuk sistem ini belum punya lapisan jendela.\n\
-         Kode sudah bisa dikompilasi; GUI-nya menyusul (lihat AGENTS.md tugas L8/L9)."
-    );
-    std::process::exit(1);
+    linux_win_ui::main();
 }

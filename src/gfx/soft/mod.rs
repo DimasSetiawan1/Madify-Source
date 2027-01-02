@@ -93,8 +93,24 @@ impl Surface {
 
     pub fn copy_to(&self, dc: HDC, x: i32, y: i32) {
         if !dc.is_null() {
-            unsafe { (*dc).blit(&self.bmp, x, y) };
+            unsafe { (*dc).blit(&self.bmp, x, y) }
         }
+    }
+
+    /// Piksel surface, baris demi baris (ARGB `0xAARRGGBB`).
+    ///
+    /// Dipakai lapisan jendela non-Windows: `softbuffer` menerima buffer u32
+    /// dengan urutan yang sama, jadi hasil `App::paint` bisa langsung disalin
+    /// ke jendela. Tanpa alokasi bila pemanggil memakai `pixels_into`.
+    pub fn pixels(&self) -> &[u32] {
+        &self.bmp.px
+    }
+
+    /// Salin piksel ke buffer milik pemanggil (mis. buffer softbuffer), tanpa
+    /// alokasi baru. Panjang `out` harus `w * h`; sisa yang tidak muat dipotong.
+    pub fn pixels_into(&self, out: &mut [u32]) {
+        let n = out.len().min(self.bmp.px.len());
+        out[..n].copy_from_slice(&self.bmp.px[..n]);
     }
 
     /// Salin kotak `r` (koordinat surface) ke `(x, y)` di `dc`; warna `key` tidak ikut tersalin.
@@ -803,5 +819,31 @@ mod tests {
         assert!(min <= 0x80, "minimize tidak boleh memutih, dapat {min:#04x}");
         // Tanpa hover pun glyph sudah tergambar (ada piksel terang).
         assert!(min_tanpa_hover > 0, "glyph harus tergambar walau tanpa hover");
+    }
+
+    /// Jendela Linux menyalin piksel `Surface` ke buffer softbuffer, jadi harus
+    /// ada cara membacanya. `pixels()` mengembalikan buffer baris-demi-baris
+    /// dalam urutan yang sama dengan `Bitmap::px` (ARGB `0xAARRGGBB`).
+    #[test]
+    fn surface_menyediakan_piksel_untuk_jendela() {
+        let sf = Surface::new(std::ptr::null_mut(), 4, 3);
+        Canvas::new(sf.dc).fill(&rect(0, 0, 4, 3), 0x102030);
+        let px = sf.pixels();
+        assert_eq!(px.len(), 4 * 3, "jumlah piksel harus w*h");
+        assert_eq!(px[0] & 0x00ff_ffff, 0x102030, "piksel pertama harus berwarna latar");
+        assert_eq!(sf.w, 4);
+        assert_eq!(sf.h, 3);
+    }
+
+    /// Baris yang berbeda harus terletak berurutan (row-major), bukan terbalik:
+    /// softbuffer mengharapkan piksel baris ke-0 lebih dulu.
+    #[test]
+    fn surface_piksel_urutan_baris() {
+        let sf = Surface::new(std::ptr::null_mut(), 2, 2);
+        Canvas::new(sf.dc).fill(&rect(0, 0, 2, 1), 0xff0000);
+        Canvas::new(sf.dc).fill(&rect(0, 1, 2, 1), 0x00ff00);
+        let px = sf.pixels();
+        assert_eq!(px[0] & 0x00ff_ffff, 0xff0000, "baris atas dulu");
+        assert_eq!(px[2] & 0x00ff_ffff, 0x00ff00, "baris bawah kemudian");
     }
 }

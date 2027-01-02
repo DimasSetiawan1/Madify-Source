@@ -12,6 +12,13 @@ members = ["setup"]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# Hanya untuk non-Windows: jendela Linux (L9). Windows memakai Win32 + WebView2,
+# jadi crate ini tidak ditarik sama sekali di sana. Izin menambah dependency
+# sudah didapat dari pengguna (lihat AGENTS.md tugas L9).
+[target.'cfg(not(windows))'.dependencies]
+winit = "0.30.13"
+softbuffer = "0.4.2"
+
 # Hanya untuk Windows: WebView2 dan Win32. Target lain tidak menarik crate ini sama sekali.
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
