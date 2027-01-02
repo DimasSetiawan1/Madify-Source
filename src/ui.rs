@@ -225,8 +225,10 @@ impl App {
     /// alamat di Home — toolbar atas tidak menggambar pil alamat sendiri di sana.
     pub(super) fn home_pill(&self) -> RECT {
         let s = |v: i32| self.s(v);
-        let (w, h) = (self.panel.right.max(1), (self.panel.bottom - self.panel.top).max(1));
-        let (cx, cy) = (w / 2, self.panel.top + h / 2);
+        // Saat beranda digambar, bar tab samping belum dihitung (`content.left` = 0).
+        let side = self.content.left;
+        let (w, h) = ((self.panel.right - side).max(1), (self.panel.bottom - self.panel.top).max(1));
+        let (cx, cy) = (side + w / 2, self.panel.top + h / 2);
         let logo = s(56);
         let ly = cy - s(126);
         let bw = s(420).min(w - s(48));
@@ -438,7 +440,8 @@ impl App {
             let wa = self.page_panel(&b, top);
             // Sisa bingkai di sekeliling WebView2 (kiri, kanan, bawah) diwarnai latar bingkai.
             let c = Canvas::new(buf.dc);
-            c.fill(&rect(0, 0, wa.left, buf.h), base);
+            // Dengan bar tab samping, bagian atasnya sudah berisi navigasi dan kotak alamat.
+            c.fill(&rect(0, if side > 0 { top } else { 0 }, wa.left, buf.h), base);
             c.fill(&rect(wa.right, 0, buf.w - wa.right, buf.h), base);
             c.fill(&rect(wa.left, wa.bottom, wa.right - wa.left, buf.h - wa.bottom), base);
             // Sudut luar bingkai membulat (kaca).
@@ -454,7 +457,7 @@ impl App {
         if side > 0 {
             let bar = Self::reuse_surface(&mut self.bar_frame, dc, side, r.bottom - top);
             self.paint_side(&bar, top);
-            bar.copy_to(if web { dc } else { buf.dc }, 0, top);
+            bar.copy_to(buf.dc, 0, top);
             self.bar_frame = Some(bar);
         }
         buf.copy_to(dc, 0, 0);

@@ -273,12 +273,10 @@
     /// pil tengah beranda bisa diketik — dulu `page != Page::Home` membuatnya selalu hilang.
     #[test]
     pub(crate) fn kotak_alamat_tampil_di_beranda_saat_diedit() {
-        assert!(edit_want(true, false, false));
-        assert!(!edit_want(false, false, false));
-        assert!(!edit_want(true, true, false));
-        assert!(!edit_want(true, false, true));
-        // Sama di halaman web maupun beranda: aturannya tidak lagi bergantung `page`.
-        assert!(edit_want(true, false, false));
+        // Sama di halaman web maupun beranda, dengan tab mendatar maupun vertikal.
+        assert!(edit_want(true, false));
+        assert!(!edit_want(false, false));
+        assert!(!edit_want(true, true));
     }
 
     /// B8: menggeser tab tidak boleh mengubah tab aktif ke tab yang salah.

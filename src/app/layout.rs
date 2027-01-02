@@ -255,7 +255,7 @@ impl App {
         unsafe {
             let _ = SetWindowPos(self.edit, None, x, o.top + (o.bottom - o.top - h) / 2, w.max(0), h, SWP_NOZORDER | SWP_NOACTIVATE);
             let editing = self.typed || GetFocus() == self.edit;
-            let want = crate::app::edit_want(editing, self.bar_hidden(), self.set.side_tabs);
+            let want = crate::app::edit_want(editing, self.bar_hidden());
             if IsWindowVisible(self.edit).as_bool() != want && !min {
                 let _ = ShowWindow(self.edit, if want { SW_SHOWNA } else { SW_HIDE });
             }
