@@ -1,7 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 // Di luar Windows kode Win32 ditiru oleh `plat::win` (fungsi aman), jadi blok
 // `unsafe` yang aslinya untuk API Win32 menjadi tidak perlu. Juga banyak tipe
-// dan fungsi tiruan yang belum terpakai sampai lapisan jendela Linux ada.
+// dan fungsi tiruan yang tidak terpakai di sana.
 #![cfg_attr(not(windows), allow(unused_unsafe, dead_code, unused_variables, unused_imports))]
 //! Madify: browser ringan. Jendela, tab, dan semua halaman bawaan digambar
 //! langsung oleh Rust; mesin web hanya dinyalakan saat ada situs yang dibuka.
@@ -9,9 +9,7 @@
 //! Berkas ini hanya pintu masuk: modul dideklarasikan sekali di sini, lalu
 //! lapisan jendela dipilih sesuai OS.
 //! - Windows: `main_win.rs` (Win32 + WebView2) — perilaku asli, tidak berubah.
-//! - OS lain: lapisan jendela belum ada, jadi `main` berhenti dengan pesan jelas
-//!   (lihat `AGENTS.md` tugas L8/L9). Semua modul tetap dikompilasi supaya sisa
-//!   porting bisa dikerjakan bertahap.
+//! - OS lain: `main_linux.rs` (GTK 3 + WebKitGTK milik sistem).
 mod app;
 mod services;
 // Alias pendek `crate::google`, `crate::store`, dst. dipakai modul lain.
@@ -31,7 +29,7 @@ mod ipc;
 #[cfg(not(windows))]
 mod linux_win;
 
-/// Jendela Linux di atas `winit` + `softbuffer` (L9).
+/// Jendela Linux di atas GTK 3 (L9).
 #[cfg(not(windows))]
 #[path = "main_linux.rs"]
 mod linux_win_ui;
@@ -46,24 +44,10 @@ pub use win::EXTWIN;
 #[cfg(windows)]
 pub use win::{frame_mode, pick_image, system_dark};
 
-/// Tema gelap bawaan sistem. Di OS lain belum ada pembacaan tema, jadi dipakai
-/// tema gelap supaya tampilan tetap konsisten dengan bawaan aplikasi.
 #[cfg(not(windows))]
-pub fn system_dark() -> bool {
-    true
-}
+pub use linux_win_ui::{frame_mode, pick_image, salin, system_dark, tekan_halaman};
 
-/// Samakan bingkai jendela dengan tema aplikasi. Belum ada bingkai di OS ini.
-#[cfg(not(windows))]
-pub fn frame_mode(_hwnd: plat::win::HWND, _dark: bool, _bar: u32) {}
-
-/// Dialog pilih gambar untuk wallpaper. Belum ada dialog di OS ini.
-#[cfg(not(windows))]
-pub fn pick_image(_owner: plat::win::HWND) -> Option<std::path::PathBuf> {
-    None
-}
-
-/// Nama kelas jendela kecil ekstensi (tidak dipakai tanpa lapisan jendela).
+/// Nama kelas jendela kecil ekstensi (ekstensi hanya ada di Windows).
 #[cfg(not(windows))]
 pub const EXTWIN: plat::win::PCWSTR = plat::win::PCWSTR(std::ptr::null());
 

@@ -37,7 +37,7 @@ pub const THEMES: [(&str, u32, u32, u32); 12] = [
 
 /// Server DNS terenkripsi (DoH): nama, keterangan, alamat. Yang pertama bawaan sistem, terakhir alamat sendiri.
 pub const DNS: [(&str, &str, &str); 8] = [
-    ("Sistem", "Ikut pengaturan Windows", ""),
+    ("Sistem", "Ikut pengaturan sistem", ""),
     ("Google", "8.8.8.8", "https://dns.google/dns-query"),
     ("Cloudflare", "1.1.1.1", "https://cloudflare-dns.com/dns-query"),
     ("Quad9", "Blokir situs berbahaya", "https://dns.quad9.net/dns-query"),
@@ -501,7 +501,7 @@ impl App {
 
     pub(super) fn mode_row(&mut self, c: &Canvas, r: RECT) {
         let sel = self.set.mode.min(2) as usize;
-        self.pick_row(c, r, "\u{E706}", "Mode warna", "Otomatis mengikuti Windows", &["Otomatis", "Gelap", "Terang"], sel, MODE);
+        self.pick_row(c, r, "\u{E706}", "Mode warna", "Otomatis mengikuti sistem", &["Otomatis", "Gelap", "Terang"], sel, MODE);
     }
 
 }

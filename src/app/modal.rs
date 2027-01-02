@@ -20,8 +20,13 @@ pub(crate) fn date(t: &SYSTEMTIME, short: bool) -> String {
 /// (tidak ada `GetDateFormatEx` di luar Windows).
 #[cfg(not(windows))]
 pub(crate) fn date(t: &SYSTEMTIME, short: bool) -> String {
-    const BULAN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-    let b = BULAN[((t.wMonth.max(1) as usize) - 1).min(11)];
+    let nama = match lang::code() {
+        "zh-CN" => return if short { format!("{}月{}日", t.wMonth, t.wDay) } else { format!("{}年{}月{}日", t.wYear, t.wMonth, t.wDay) },
+        "id-ID" => "Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des",
+        "es-ES" => "ene feb mar abr may jun jul ago sep oct nov dic",
+        _ => "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",
+    };
+    let b = nama.split(' ').nth(t.wMonth.saturating_sub(1) as usize).unwrap_or("");
     if short {
         format!("{} {}", t.wDay, b)
     } else {

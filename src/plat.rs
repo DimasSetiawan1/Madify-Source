@@ -71,6 +71,17 @@ pub type LRESULT = isize;
 #[path = "plat/win_compat.rs"]
 pub mod win_compat;
 
+/// Ikatan GTK 3 dan WebKitGTK yang dibuka saat program berjalan.
+#[cfg(not(windows))]
+#[path = "plat/gtk.rs"]
+pub mod gtk;
+
+/// Fungsi jendela bernama Win32 yang dikerjakan GTK.
+#[cfg(not(windows))]
+#[path = "plat/jendela.rs"]
+#[allow(non_snake_case)]
+pub mod jendela;
+
 #[cfg(not(windows))]
 pub use win_compat as win;
 

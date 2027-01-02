@@ -80,12 +80,55 @@ pub fn ask_default() -> crate::plat::Result<()> {
     Ok(())
 }
 
+/// Isi `madify.desktop`. Tanda khusus di path dilindungi menurut aturan `Exec` desktop entry.
+#[cfg(not(windows))]
+fn desktop_entry(exe: &Path) -> String {
+    let mut q = String::new();
+    for c in exe.to_string_lossy().chars() {
+        match c {
+            '"' | '`' | '$' | '\\' => q.extend(["\\\\", &c.to_string()]),
+            '%' => q.push_str("%%"),
+            c => q.push(c),
+        }
+    }
+    format!(
+        "[Desktop Entry]\nType=Application\nName=Madify\nGenericName=Web Browser\nExec=\"{q}\" %u\nIcon=madify\n\
+         Terminal=false\nStartupWMClass=madify\nCategories=Network;WebBrowser;\n\
+         MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;\n"
+    )
+}
+
+/// Daftarkan Madify untuk pengguna ini: entri menu dan ikonnya.
+#[cfg(not(windows))]
+fn register() -> std::io::Result<()> {
+    let share = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share"));
+    let (apps, icons) = (share.join("applications"), share.join("icons/hicolor/256x256/apps"));
+    std::fs::create_dir_all(&apps)?;
+    std::fs::create_dir_all(&icons)?;
+    std::fs::write(icons.join("madify.png"), include_bytes!("../../assets/icon.png"))?;
+    std::fs::write(apps.join("madify.desktop"), desktop_entry(&std::env::current_exe()?))?;
+    // Daftar jenis berkas dibangun ulang; beberapa desktop melakukannya sendiri.
+    let _ = std::process::Command::new("update-desktop-database").arg(&apps).status();
+    Ok(())
+}
+
 /// Linux/OS lain: setel lewat `xdg-settings`; gagal bila perintahnya tidak ada atau menolak.
 #[cfg(not(windows))]
 pub fn ask_default() -> crate::plat::Result<()> {
+    register().map_err(|e| crate::plat::Error(e.to_string()))?;
     match std::process::Command::new("xdg-settings").args(["set", "default-web-browser", "madify.desktop"]).status() {
         Ok(st) if st.success() => Ok(()),
         _ => Err(crate::plat::Error("Browser default belum bisa diatur di sistem ini.".into())),
+    }
+}
+
+/// Buka berkas, folder, atau alamat dengan aplikasi bawaan sistem. Prosesnya dipungut
+/// di thread lain supaya tidak menjadi zombi.
+#[cfg(not(windows))]
+pub fn open(what: impl AsRef<std::ffi::OsStr>) {
+    if let Ok(mut c) = std::process::Command::new("xdg-open").arg(what).spawn() {
+        std::thread::spawn(move || c.wait());
     }
 }
 
@@ -176,6 +219,14 @@ mod tests {
         let b = super::read(raw).unwrap();
         assert_eq!(b.iter().map(|b| b.title.as_str()).collect::<Vec<_>>(), ["A", "b.id", "C"]);
         assert!(super::read(b"{}").is_none() && super::read(b"rusak").is_none());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn entri_desktop_melindungi_path() {
+        let e = super::desktop_entry(std::path::Path::new("/home/a b/50%/$x/madify"));
+        assert!(e.contains("Exec=\"/home/a b/50%%/\\\\$x/madify\" %u\n"), "{e}");
+        assert!(e.contains("x-scheme-handler/https;"));
     }
 
     /// Di Linux/OS lain bookmark Chromium ada di `$HOME/.config/<vendor>/...`,

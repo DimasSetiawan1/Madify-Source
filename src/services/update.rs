@@ -1,5 +1,6 @@
 //! Pembaruan: baca rilis terbaru di GitHub, unduh installernya, dan cocokkan sidik SHA-256.
 //! Alamat repo diambil dari `repository` di Cargo.toml.
+use crate::app::{PostMessageW, HWND, LPARAM, WPARAM};
 use crate::google::{http, sha256};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
@@ -23,15 +24,8 @@ impl State {
         std::thread::spawn(move || {
             if let Some(m) = f() {
                 let _ = tx.send(m);
-                // Kabari jendela supaya hasilnya dibaca. Tanpa lapisan jendela di OS
-                // ini tidak ada yang perlu dikabari.
-                #[cfg(windows)]
-                let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                    Some(windows::Win32::Foundation::HWND(hwnd as _)), crate::app::WM_UPDATE,
-                    windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0),
-                ) };
-                #[cfg(not(windows))]
-                let _ = hwnd;
+                // Kabari jendela supaya hasilnya dibaca.
+                let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), crate::app::WM_UPDATE, WPARAM(0), LPARAM(0)) };
             }
         });
     }

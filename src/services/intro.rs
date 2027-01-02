@@ -54,7 +54,7 @@ impl App {
     pub(crate) fn login(&mut self) {
         let Some(cfg) = google::config(&self.dir) else {
             self.modals.push(Modal::Msg(
-                tr("Login Google butuh berkas google.json dari Google Cloud di samping Madify.exe. Langkahnya ada di README.md.").into(),
+                tr("Login Google butuh berkas google.json dari Google Cloud di samping program Madify. Langkahnya ada di README.md.").into(),
             ));
             return;
         };
@@ -70,16 +70,11 @@ impl App {
                     windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL);
                 }
                 #[cfg(not(windows))]
-                {
-                    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
-                }
+                crate::shell::open(url);
             });
             let _ = tx.send(r);
-            // Kabari jendela bahwa login selesai; tanpa lapisan jendela tidak ada yang dikabari.
-            #[cfg(windows)]
+            // Kabari jendela bahwa login selesai.
             let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_LOGIN, WPARAM(0), LPARAM(0)) };
-            #[cfg(not(windows))]
-            let _ = hwnd;
         });
     }
 

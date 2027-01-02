@@ -38,7 +38,11 @@ impl App {
             self.pill(&c, b, "\u{E896}", label, Hit::Upgrade, !self.update.fetching);
             let l = r.left + s(62);
             c.text(&trf("Madify {} sudah tersedia", &[&v]), &RECT { left: l, top: r.top + s(8), right: b.left - s(10), bottom: r.top + s(29) }, &self.fonts.bold, k.text, LEFT);
-            let sub = tr("Madify dibuka ulang setelah diperbarui, tab kamu tetap ada");
+            let sub = if cfg!(windows) {
+                tr("Madify dibuka ulang setelah diperbarui, tab kamu tetap ada")
+            } else {
+                tr("Halaman unduhannya dibuka di tab baru")
+            };
             c.text(sub, &RECT { left: l, top: r.top + s(28), right: b.left - s(10), bottom: r.top + s(47) }, &self.fonts.small, k.dim, LEFT);
         }
 

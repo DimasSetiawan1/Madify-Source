@@ -1,6 +1,6 @@
 //! Pemetaan kejadian jendela untuk lapisan jendela Linux.
 //!
-//! Modul ini sengaja **tidak** menyentuh `winit` maupun Wayland/X11: isinya
+//! Modul ini sengaja **tidak** menyentuh GTK maupun Wayland/X11: isinya
 //! hanya padanan nilai dan penerjemahan kejadian menjadi `Ev`, sehingga bisa
 //! diuji di mesin tanpa display. Lapisan jendela sungguhan memakai modul ini.
 //!
@@ -41,9 +41,9 @@ pub fn aksi_tombol(t: TombolJendela) -> AksiTombol {
 
 /// Kejadian jendela yang diterjemahkan menjadi `Ev` aplikasi.
 ///
-/// Ini versi OS-netral: lapisan jendela Linux mengisi nilai ini dari
-/// `winit::event::WindowEvent`, lalu `ke_ev` menerjemahkannya. Dengan begitu
-/// penerjemahan bisa diuji tanpa membuka jendela.
+/// Ini versi OS-netral: lapisan jendela Linux mengisi nilai ini dari kejadian GTK,
+/// lalu `ke_ev` menerjemahkannya. Dengan begitu penerjemahan bisa diuji tanpa
+/// membuka jendela.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Jendela {
     /// Jendela diubah ukurannya; `min` benar bila sedang diperkecil (minimize).
@@ -134,9 +134,77 @@ pub fn ke_ev(j: Jendela) -> Option<Ev> {
     }
 }
 
+/// Kode tombol GDK (keysym X11) menjadi virtual-key Windows, seperti yang dipakai
+/// `app::key_to_cmd`. `None` berarti tombol itu tidak pernah menjadi pintasan.
+pub fn vk_dari_keyval(k: u32) -> Option<u16> {
+    Some(match k {
+        0x30..=0x39 | 0x41..=0x5a => k as u16,
+        0x61..=0x7a => k as u16 - 0x20,
+        0x20 => 0x20,
+        0xff08 => 0x08,
+        0xff09 | 0xfe20 /* Shift+Tab */ | 0xff89 => 0x09,
+        0xff0d | 0xff8d => 0x0d,
+        0xff1b => 0x1b,
+        0xff50 | 0xff95 => 0x24,
+        0xff51 | 0xff96 => 0x25,
+        0xff52 | 0xff97 => 0x26,
+        0xff53 | 0xff98 => 0x27,
+        0xff54 | 0xff99 => 0x28,
+        0xff55 | 0xff9a => 0x21,
+        0xff56 | 0xff9b => 0x22,
+        0xff57 | 0xff9c => 0x23,
+        0xffff | 0xff9f => 0x2e,
+        0xffb0..=0xffb9 => (k - 0xffb0) as u16 + 0x60,
+        0xffab => 0x6b,
+        0xffad => 0x6d,
+        0xffbe..=0xffc9 => (k - 0xffbe) as u16 + 0x70,
+        0x2b | 0x3d => 0xbb, // tambah dan sama dengan: satu tombol, seperti VK_OEM_PLUS
+        0x2c | 0x3c => 0xbc,
+        0x2d | 0x5f => 0xbd,
+        0x2e | 0x3e => 0xbe,
+        0x1008ff26 => 0xa6, // tombol mundur, maju, dan muat ulang di papan ketik multimedia
+        0x1008ff27 => 0xa7,
+        0x1008ff29 | 0x1008ff73 => 0xa8,
+        _ => return None,
+    })
+}
+
+/// Awal kata di kiri `at` untuk Ctrl+Backspace: lewati pemisah, lalu mundur sampai
+/// spasi, garis miring, atau titik berikutnya.
+pub fn awal_kata(s: &[char], at: usize) -> usize {
+    let batas = |c: char| c.is_whitespace() || c == '/' || c == '.';
+    let mut i = at.min(s.len());
+    while i > 0 && batas(s[i - 1]) {
+        i -= 1;
+    }
+    while i > 0 && !batas(s[i - 1]) {
+        i -= 1;
+    }
+    i
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keysym_menjadi_virtual_key() {
+        assert_eq!(vk_dari_keyval(0x74), Some(0x54)); // t kecil dan besar sama-sama VK_T
+        assert_eq!(vk_dari_keyval(0x54), Some(0x54));
+        assert_eq!(vk_dari_keyval(0xffc8), Some(0x7a)); // F11
+        assert_eq!(vk_dari_keyval(0xfe20), Some(0x09)); // Ctrl+Shift+Tab
+        assert_eq!(vk_dari_keyval(0xffe3), None); // Ctrl sendirian
+        assert_eq!(vk_dari_keyval(0xe9), None); // é
+    }
+
+    #[test]
+    fn hapus_kata_berhenti_di_batas_alamat() {
+        let s: Vec<char> = "https://a.id/kucing lucu ".chars().collect();
+        assert_eq!(awal_kata(&s, s.len()), 20);
+        assert_eq!(awal_kata(&s, 19), 13);
+        assert_eq!(awal_kata(&s, 13), 10);
+        assert_eq!(awal_kata(&s, 0), 0);
+    }
 
     #[test]
     fn tombol_jendela_dipetakan_ke_aksi() {

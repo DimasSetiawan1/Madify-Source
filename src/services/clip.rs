@@ -1,7 +1,7 @@
 //! Papan klip Windows: menyalin teks biasa (dipakai tombol bagikan).
 
 /// Salin `text` ke papan klip sebagai teks Unicode.
-/// Di Windows pakai API DataExchange. Di Linux/OS lain coba `wl-copy`, lalu
+/// Di Windows pakai API DataExchange. Di Linux pakai papan klip GTK; tanpa jendela coba `wl-copy`, lalu
 /// `xclip -selection clipboard`, lalu `xsel --clipboard --input`; benar bila
 /// salah satu berhasil menulis stdin dan keluar dengan status sukses.
 pub fn copy(text: &str) -> bool {
@@ -72,7 +72,8 @@ fn kirim_stdin(program: &str, args: &[&str], text: &str) -> bool {
 #[cfg(not(windows))]
 fn copy_unix(text: &str) -> bool {
     // Urutan sesuai ketersediaan: Wayland dulu, lalu X11 (xclip), lalu xsel.
-    kirim_stdin("wl-copy", &[], text)
+    crate::salin(text)
+        || kirim_stdin("wl-copy", &[], text)
         || kirim_stdin("xclip", &["-selection", "clipboard"], text)
         || kirim_stdin("xsel", &["--clipboard", "--input"], text)
 }

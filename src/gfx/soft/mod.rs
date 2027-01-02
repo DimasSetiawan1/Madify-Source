@@ -5,9 +5,10 @@
 //! `Surface`, bukan handle GDI. `Surface` menyimpan bitmap di `Box`, jadi
 //! alamatnya tetap sah walau `Surface` dipindah; `Canvas` hanya meminjamnya.
 //!
-//! Teks digambar memakai font bitmap 5x7 (`gfx/soft_font.rs`), bukan GDI+. Belum
-//! ada rasterisasi TrueType, jadi bentuk hurufnya kasar; tujuannya supaya teks
-//! terbaca dan tata letak bisa diverifikasi tanpa Windows.
+//! Teks dan ikon digambar Pango/Cairo milik sistem (`gfx/soft/teks.rs`). Di sistem
+//! tanpa pustaka itu dipakai font bitmap 5x7 (`gfx/soft_font.rs`).
+
+mod teks;
 
 use crate::gfx::soft_font;
 use crate::gfx::soft_raster::{Bitmap, Ink};
@@ -99,18 +100,10 @@ impl Surface {
 
     /// Piksel surface, baris demi baris (ARGB `0xAARRGGBB`).
     ///
-    /// Dipakai lapisan jendela non-Windows: `softbuffer` menerima buffer u32
-    /// dengan urutan yang sama, jadi hasil `App::paint` bisa langsung disalin
-    /// ke jendela. Tanpa alokasi bila pemanggil memakai `pixels_into`.
+    /// Dipakai lapisan jendela Linux: Cairo membaca buffer dengan urutan yang sama,
+    /// jadi hasil `App::paint` bisa langsung digambar ke jendela.
     pub fn pixels(&self) -> &[u32] {
         &self.bmp.px
-    }
-
-    /// Salin piksel ke buffer milik pemanggil (mis. buffer softbuffer), tanpa
-    /// alokasi baru. Panjang `out` harus `w * h`; sisa yang tidak muat dipotong.
-    pub fn pixels_into(&self, out: &mut [u32]) {
-        let n = out.len().min(self.bmp.px.len());
-        out[..n].copy_from_slice(&self.bmp.px[..n]);
     }
 
     /// Salin kotak `r` (koordinat surface) ke `(x, y)` di `dc`; warna `key` tidak ikut tersalin.
@@ -164,48 +157,44 @@ impl Surface {
     }
 }
 
-/// Font. Di backend ini hanya menyimpan metrik; glyph belum digambar.
+/// Font: ukuran piksel, ketebalan, dan penanda font ikon.
 pub struct Font {
     px: i32,
-    bold: bool,
+    weight: i32,
+    icon: bool,
 }
 
 impl Font {
-    pub fn new(px: i32, _weight: i32, icon: bool) -> Self {
-        Self { px: px.max(1), bold: !icon && px >= 16 }
+    pub fn new(px: i32, weight: i32, icon: bool) -> Self {
+        Self { px: px.max(1), weight, icon }
     }
 
     pub fn px(&self) -> i32 {
         self.px
     }
 
-    /// Pegangan font. Di OS ini tidak ada font GDI, jadi nol.
-    /// Bentuknya sama dengan Windows (`HFONT`), dipakai `WM_SETFONT`.
+    /// Pegangan font untuk `WM_SETFONT`; di OS ini cukup ukuran pikselnya.
     pub fn handle(&self) -> usize {
-        0
+        self.px as usize
     }
 }
 
 /// Font yang dipakai menggambar di kanvas tanpa dimensi.
-pub struct TextGp {
-    px: i32,
-    bold: bool,
-}
+pub struct TextGp(Font);
 
 impl TextGp {
-    /// `face` diabaikan: backend ini belum punya pemilih keluarga font.
+    /// `face` diabaikan: keluarga font dipilih `teks.rs`.
     pub fn new(_face: &str, px: f32, bold: bool) -> Self {
-        Self { px: px.max(1.0) as i32, bold }
+        Self(Font::new(px as i32, if bold { 600 } else { 400 }, false))
     }
 
-    /// Tidak ada keluarga font yang bisa diperiksa, jadi selalu `false` supaya
-    /// pemanggil memakai jalur cadangan.
+    /// Nama font Windows tidak dikenal di OS ini, jadi pemanggil meminta huruf setengah tebal.
     pub fn exists(_face: &str) -> bool {
         false
     }
 
     pub fn px(&self) -> i32 {
-        self.px
+        self.0.px
     }
 }
 
@@ -219,15 +208,17 @@ pub struct Image {
 impl Image {
     /// Baca gambar dari berkas.
     ///
-    /// PNG dipakai semua aset Madify (logo, ikon, wallpaper), jadi dekodernya ada
-    /// di `gfx::soft_png` — di OS ini belum ada pustaka gambar. Format mentah
-    /// `.rgba` (8 byte pertama lebar/tinggi, sisanya piksel ARGB) tetap didukung
-    /// karena dipakai berkas data lama.
+    /// PNG dipakai semua aset Madify, jadi dekodernya ada di `gfx::soft_png`. Format
+    /// lain (JPG, BMP, WebP) dibaca pustaka gambar sistem. Format mentah `.rgba`
+    /// (8 byte pertama lebar/tinggi, sisanya piksel ARGB) tetap didukung karena
+    /// dipakai berkas data lama.
     pub fn from_file(path: &std::path::Path) -> Option<Self> {
         let data = std::fs::read(path).ok()?;
-        if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-            let p = super::soft_png::decode(&data)?;
-            return Some(Self { w: p.w, h: p.h, px: p.px });
+        if let Some(i) = Self::from_png(&data) {
+            return Some(i);
+        }
+        if let Some((w, h, px)) = crate::plat::gtk::baca_gambar(path) {
+            return Some(Self { w, h, px });
         }
         if path.extension()?.to_str()? != "rgba" || data.len() < 8 {
             return None;
@@ -252,10 +243,38 @@ impl Image {
         Some(Self { w, h, px })
     }
 
-    fn sample(&self, x: f32, y: f32) -> u32 {
-        let sx = x.round().clamp(0.0, (self.w - 1) as f32) as i32;
-        let sy = y.round().clamp(0.0, (self.h - 1) as f32) as i32;
-        self.px[(sy * self.w + sx) as usize]
+    pub fn from_png(data: &[u8]) -> Option<Self> {
+        let p = super::soft_png::decode(data)?;
+        Some(Self { w: p.w, h: p.h, px: p.px })
+    }
+
+    /// Warna rata-rata petak `(x, y)` selebar `dx` x `dy` piksel sumber. Saat dikecilkan
+    /// semua piksel di petak ikut dihitung, supaya logo situs 32 px tidak bergerigi di 16 px;
+    /// saat dibesarkan petaknya lebih kecil dari satu piksel, jadi hasilnya piksel terdekat.
+    fn sample(&self, x: f32, y: f32, dx: f32, dy: f32) -> u32 {
+        let span = |a: f32, d: f32, max: i32| {
+            let lo = (a.max(0.0) as i32).min(max - 1);
+            (lo, ((a + d).round() as i32).clamp(lo + 1, max))
+        };
+        let ((x0, x1), (y0, y1)) = (span(x, dx, self.w), span(y, dy, self.h));
+        if x1 - x0 == 1 && y1 - y0 == 1 {
+            return self.px[(y0 * self.w + x0) as usize];
+        }
+        let (mut a, mut c) = (0u64, [0u64; 3]);
+        for sy in y0..y1 {
+            for p in &self.px[(sy * self.w + x0) as usize..(sy * self.w + x1) as usize] {
+                let pa = (p >> 24) as u64;
+                a += pa;
+                for (i, sh) in [16, 8, 0].into_iter().enumerate() {
+                    c[i] += (p >> sh & 0xff) as u64 * pa;
+                }
+            }
+        }
+        if a == 0 {
+            return 0;
+        }
+        let n = ((x1 - x0) * (y1 - y0)) as u64;
+        ((a / n) as u32) << 24 | ((c[0] / a) as u32) << 16 | ((c[1] / a) as u32) << 8 | (c[2] / a) as u32
     }
 }
 
@@ -331,58 +350,48 @@ impl Canvas {
         self.bm().arc(r, t, argb, start, sweep);
     }
 
-    /// Gambar teks memakai font bitmap 5x7.
-    ///
-    /// Belum ada rasterisasi TrueType: huruf digambar dari tabel bitmap, diskalakan
-    /// supaya tingginya mendekati `font.px`. Tujuannya agar teks terbaca dan tata
-    /// letak bisa diverifikasi di Linux tanpa GDI.
+    /// Satu baris teks di tengah tinggi `r`, dipotong dengan "..." bila tidak muat.
     pub fn text(&self, s: &str, r: &Rect, font: &Font, rgb: u32, align: DrawTextFormat) {
-        if s.is_empty() {
+        if s.is_empty() || self.dc.is_null() || teks::gambar(self.bm(), s, r, font, rgb, align) {
             return;
         }
-        let hs = soft_font::hscale_for(font.px);
-        let vs = soft_font::scale_for(font.px);
-        // Potong seperti `DT_END_ELLIPSIS` di GDI: teks yang lebih lebar dari kotaknya
-        // tidak boleh menimpa elemen lain.
+        let (hs, vs) = (soft_font::hscale_for(font.px), soft_font::scale_for(font.px));
         let s = soft_font::fit(s, width(r), hs);
-        let tw = soft_font::width_of(&s, hs);
-        let th = soft_font::CELL_H * vs;
+        let (tw, th) = (soft_font::width_of(&s, hs), soft_font::CELL_H * vs);
         let x = match align {
             CENTER => r.left + (width(r) - tw) / 2,
             RIGHT => r.right - tw,
             _ => r.left,
         };
         let y = r.top + (height(r) - th) / 2;
-        soft_font::draw_text(self.bm(), &s, x, y, hs, vs, rgb | 0xff00_0000, font.bold);
+        soft_font::draw_text(self.bm(), &s, x, y, hs, vs, rgb | 0xff00_0000, font.weight >= 600);
     }
 
-    /// Lebar teks menurut font bitmap.
     pub fn text_width(&self, s: &str, font: &Font) -> i32 {
-        soft_font::width_of(s, soft_font::hscale_for(font.px))
+        teks::ukuran(s, font, None).map_or_else(|| soft_font::width_of(s, soft_font::hscale_for(font.px)), |u| u.0)
     }
 
     /// Teks yang dibungkus ke beberapa baris.
     pub fn para(&self, s: &str, r: &Rect, font: &Font, rgb: u32) {
-        let hs = soft_font::hscale_for(font.px);
-        let vs = soft_font::scale_for(font.px);
-        let lh = soft_font::CELL_H * vs + 2 * vs;
-        let mut y = r.top;
-        for line in wrap(s, width(r), soft_font::CELL_W * hs) {
+        if self.dc.is_null() || teks::gambar_paragraf(self.bm(), s, r, font, rgb) {
+            return;
+        }
+        let lh = (soft_font::CELL_H + 2) * soft_font::scale_for(font.px);
+        for (i, line) in wrap(s, width(r), soft_font::CELL_W * soft_font::hscale_for(font.px)).iter().enumerate() {
+            let y = r.top + i as i32 * lh;
             if y + lh > r.bottom {
                 break;
             }
-            let lr = Rect { left: r.left, top: y, right: r.right, bottom: y + lh };
-            self.text(&line, &lr, font, rgb, LEFT);
-            y += lh;
+            self.text(line, &Rect { left: r.left, top: y, right: r.right, bottom: y + lh }, font, rgb, LEFT);
         }
     }
 
     /// Tinggi teks setelah dibungkus selebar `w`.
     pub fn para_height(&self, s: &str, w: i32, font: &Font) -> i32 {
-        let hs = soft_font::hscale_for(font.px);
-        let vs = soft_font::scale_for(font.px);
-        let lh = soft_font::CELL_H * vs + 2 * vs;
-        lh * wrap(s, w, soft_font::CELL_W * hs).len() as i32
+        teks::ukuran(s, font, Some(w)).map_or_else(
+            || (soft_font::CELL_H + 2) * soft_font::scale_for(font.px) * wrap(s, w, soft_font::CELL_W * soft_font::hscale_for(font.px)).len() as i32,
+            |u| u.1,
+        )
     }
 
     /// Gambar penuh di dalam `r` (dipakai untuk wallpaper beranda).
@@ -394,11 +403,10 @@ impl Canvas {
         if self.dc.is_null() {
             return;
         }
+        let (dx, dy) = (img.w as f32 / width(r).max(1) as f32, img.h as f32 / height(r).max(1) as f32);
         for y in r.top..r.bottom {
             for x in r.left..r.right {
-                let sx = (x - r.left) as f32 / width(r).max(1) as f32 * img.w as f32;
-                let sy = (y - r.top) as f32 / height(r).max(1) as f32 * img.h as f32;
-                self.bm().put_cover(x, y, img.sample(sx, sy), 1.0);
+                self.bm().put_cover(x, y, img.sample((x - r.left) as f32 * dx, (y - r.top) as f32 * dy, dx, dy), 1.0);
             }
         }
     }
@@ -415,15 +423,14 @@ impl Canvas {
             return;
         }
         let b = self.bm();
+        let (dx, dy) = (img.w as f32 / width(r).max(1) as f32, img.h as f32 / height(r).max(1) as f32);
         for y in r.top..r.bottom {
             for x in r.left..r.right {
                 let cover = super::soft_raster::round_coverage(r, radius, x, y);
                 if cover <= 0.0 {
                     continue;
                 }
-                let sx = (x - r.left) as f32 / width(r).max(1) as f32 * img.w as f32;
-                let sy = (y - r.top) as f32 / height(r).max(1) as f32 * img.h as f32;
-                b.put_cover(x, y, img.sample(sx, sy), cover);
+                b.put_cover(x, y, img.sample((x - r.left) as f32 * dx, (y - r.top) as f32 * dy, dx, dy), cover);
             }
         }
     }
@@ -438,7 +445,7 @@ impl Canvas {
         let (ox, oy) = ((w as f32 - dw) / 2.0, (h as f32 - dh) / 2.0);
         for y in 0..h {
             for x in 0..w {
-                let v = img.sample((x as f32 - ox) / scale, (y as f32 - oy) / scale);
+                let v = img.sample((x as f32 - ox) / scale, (y as f32 - oy) / scale, 1.0 / scale, 1.0 / scale);
                 self.bm().put_cover(x, y, v, 1.0);
             }
         }
@@ -527,8 +534,7 @@ impl Canvas {
 
     /// Teks yang digambar di dalam bentuk berwarna (dipakai tab aktif).
     ///
-    /// `font` di sini `TextGp`, yang di backend ini hanya menyimpan ukuran, jadi
-    /// teks digambar dengan metrik yang sama seperti `text`.
+    /// Teksnya digambar dengan metrik yang sama seperti `text`.
     pub fn shape_text(&self, r: &Rect, fill: u32, fill2: u32, s: &str, fg: u32, font: &TextGp) {
         if width(r) <= 0 || height(r) <= 0 {
             return;
@@ -537,8 +543,7 @@ impl Canvas {
             self.bm().fill_rounded(r, 0, Ink::gradient(fill, fill2));
         }
         if !s.is_empty() {
-            let f = Font { px: font.px.max(1), bold: font.bold };
-            self.text(s, r, &f, fg, CENTER);
+            self.text(s, r, &font.0, fg, CENTER);
         }
     }
 
@@ -612,7 +617,8 @@ fn bubble_path(r: &Rect, f: &Rect, rad: i32, sec: i32, pr: i32) -> Vec<(f32, f32
     let (fl, fr, ft, fb) = (f.left as f32, f.right as f32, f.top as f32, f.bottom as f32);
     let (a, c, q) = (rad.max(0) as f32, sec.max(0) as f32, pr.max(0) as f32);
     let mut p = vec![(fl + q, ft), (xl - c, ft)];
-    p.extend(arc_points(&rect(xl as i32 - c as i32, (ft - c * 2.0) as i32, (c * 2.0) as i32, (c * 2.0) as i32), 90.0, 90.0, 8));
+    // Kaki kiri cekung: dari garis panel naik ke sisi tab, berpusat di luar tab.
+    p.extend(arc_points(&rect((xl - c * 2.0) as i32, (ft - c * 2.0) as i32, (c * 2.0) as i32, (c * 2.0) as i32), 90.0, -90.0, 8));
     p.push((xl, ft - c));
     p.push((xl, yt + a));
     p.extend(arc_points(&rect(xl as i32, yt as i32, (a * 2.0) as i32, (a * 2.0) as i32), 180.0, 90.0, 8));
@@ -621,7 +627,7 @@ fn bubble_path(r: &Rect, f: &Rect, rad: i32, sec: i32, pr: i32) -> Vec<(f32, f32
     p.extend(arc_points(&rect((xr - a * 2.0) as i32, yt as i32, (a * 2.0) as i32, (a * 2.0) as i32), 270.0, 90.0, 8));
     p.push((xr, yt + a));
     p.push((xr, ft - c));
-    p.extend(arc_points(&rect(xr as i32, (ft - c * 2.0) as i32, (c * 2.0) as i32, (c * 2.0) as i32), 180.0, 90.0, 8));
+    p.extend(arc_points(&rect(xr as i32, (ft - c * 2.0) as i32, (c * 2.0) as i32, (c * 2.0) as i32), 180.0, -90.0, 8));
     p.push((xr + c, ft));
     p.push((fr - q, ft));
     p.extend(arc_points(&rect((fr - q * 2.0) as i32, ft as i32, (q * 2.0) as i32, (q * 2.0) as i32), 270.0, 90.0, 8));
@@ -821,7 +827,7 @@ mod tests {
         assert!(min_tanpa_hover > 0, "glyph harus tergambar walau tanpa hover");
     }
 
-    /// Jendela Linux menyalin piksel `Surface` ke buffer softbuffer, jadi harus
+    /// Jendela Linux menggambar piksel `Surface` lewat Cairo, jadi harus
     /// ada cara membacanya. `pixels()` mengembalikan buffer baris-demi-baris
     /// dalam urutan yang sama dengan `Bitmap::px` (ARGB `0xAARRGGBB`).
     #[test]
@@ -836,7 +842,7 @@ mod tests {
     }
 
     /// Baris yang berbeda harus terletak berurutan (row-major), bukan terbalik:
-    /// softbuffer mengharapkan piksel baris ke-0 lebih dulu.
+    /// Cairo mengharapkan piksel baris ke-0 lebih dulu.
     #[test]
     fn surface_piksel_urutan_baris() {
         let sf = Surface::new(std::ptr::null_mut(), 2, 2);

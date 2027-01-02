@@ -135,7 +135,7 @@ impl App {
         }
         self.modals.push(Modal::Msg(format!(
             "{}\n\n{e}",
-            tr("Mesin web (WebView2 Runtime) tidak bisa dijalankan. Pastikan sudah terpasang dan disk tidak penuh.")
+            trf("Mesin web ({}) tidak bisa dijalankan. Pastikan sudah terpasang dan disk tidak penuh.", &[&engine::NAME])
         )));
     }
 

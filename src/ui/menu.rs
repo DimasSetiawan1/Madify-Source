@@ -53,7 +53,7 @@ impl App {
                     let zoom = t.view.as_ref().filter(|_| t.page == Page::Web).map(|v| v.zoom_now());
                     let tile = |glyph, text: &str, c| Item { look: Look::Tile, ..cmd(glyph, text, "", c) };
                     let step = |glyph, text: &str, c| Item { look: Look::Zoom, ev: zoom.map(|_| Ev::Cmd(c)), ..item(glyph, text, "", None) };
-                    let v = vec![
+                    let mut v = vec![
                         Item { look: Look::Banner, ..item("", &info, "", None) },
                         tile("\u{E710}", "Tab baru", Cmd::NewTab),
                         tile("\u{ECAD}", "Tab Bara", Cmd::Burn),
@@ -76,6 +76,12 @@ impl App {
                         cmd("\u{E713}", "Pengaturan", "", Cmd::Settings),
                         cmd("\u{E7E8}", "Keluar", "", Cmd::Quit),
                     ];
+                    if !engine::CAN_EXT {
+                        v.retain(|i| !matches!(i.ev, Some(Ev::Cmd(Cmd::Extensions))));
+                    }
+                    if !engine::CAN_PIP {
+                        v.retain(|i| !matches!(i.ev, Some(Ev::Cmd(Cmd::Pip))));
+                    }
                     self.open_menu(v, 320, 1, Some(Hit::Menu));
                 }
                 Modal::Meter => {

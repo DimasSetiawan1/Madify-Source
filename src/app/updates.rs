@@ -26,6 +26,10 @@ impl App {
             self.modals.push(Modal::Msg(tr("Tunggu unduhan selesai dulu, lalu coba lagi.").into()));
             return;
         }
+        // Installernya khusus Windows; di OS lain halaman rilisnya dibuka.
+        if !cfg!(windows) {
+            return self.open_new(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases/latest"));
+        }
         self.update.fetching = true;
         let dir = std::env::temp_dir().join("Madify-Update");
         self.update_job(move || {

@@ -112,7 +112,12 @@ impl App {
             }
             3 => {
                 let n = engine::BLOCK_COUNT.get();
-                self.toggle_row(&c, row(y), "\u{EA18}", "Blokir iklan dan pelacak", &trf("{} permintaan diblokir sejak Madify dibuka", &[&n]), 0);
+                let about = if engine::CAN_COUNT {
+                    trf("{} permintaan diblokir sejak Madify dibuka", &[&n])
+                } else {
+                    tr("Permintaan ke server iklan dan pelacak tidak dikirim").into()
+                };
+                self.toggle_row(&c, row(y), "\u{EA18}", "Blokir iklan dan pelacak", &about, 0);
                 y += rh + gap;
                 self.button_row(&c, row(y), "\u{E81C}", "Riwayat", &trf("{} halaman tersimpan di komputer ini", &[&self.history.len()]), "Hapus riwayat", 0, false);
                 y += rh + gap;
@@ -130,7 +135,7 @@ impl App {
                     if self.is_default {
                         self.row_card(&c, row(y), "\u{E73E}", "Browser default", "Tautan dari aplikasi lain dibuka di Madify", right, 0.0);
                     } else {
-                        self.button_row(&c, row(y), "\u{E774}", "Browser default", "Buka pengaturan Windows, lalu pilih Madify", "Jadikan default", 8, false);
+                        self.button_row(&c, row(y), "\u{E774}", "Browser default", if cfg!(windows) { "Buka pengaturan Windows, lalu pilih Madify" } else { "Tautan dari aplikasi lain akan dibuka di Madify" }, "Jadikan default", 8, false);
                     }
                     y += rh + gap;
                 }
@@ -155,7 +160,7 @@ impl App {
                 ];
                 let cols = if w >= s(620) { 2 } else { 1 };
                 let cw = (w - (cols - 1) * gap) / cols;
-                for (i, (name, keys)) in KEYS.iter().enumerate() {
+                for (i, (name, keys)) in KEYS.iter().filter(|k| engine::CAN_PIP || k.1 != "Alt+P").enumerate() {
                     let r = rect(x + (i as i32 % cols) * (cw + gap), y + (i as i32 / cols) * s(58), cw, s(50));
                     self.card(&c, &r, 0.0);
                     let mut kx = r.right - s(12);
@@ -185,7 +190,7 @@ impl App {
                 c.logo(cx - s(46), y + s(24), s(92));
                 c.text("Madify", &rect(x, y + s(126), w, s(40)), &self.fonts.head, k.text, CENTER);
                 c.text(&trf("Versi {}", &[&env!("CARGO_PKG_VERSION")]), &rect(x, y + s(166), w, s(24)), &self.fonts.bold, ac, CENTER);
-                let e = trf("Aplikasi ditulis dengan Rust  ·  Mesin web: WebView2 {}", &[&engine::version()]);
+                let e = trf("Aplikasi ditulis dengan Rust  ·  Mesin web: {} {}", &[&engine::NAME, &engine::version()]);
                 c.text(&e, &rect(x + s(16), y + s(196), w - s(32), s(24)), &self.fonts.ui, k.dim, CENTER);
                 y = card.bottom + gap;
                 if crate::store::package().is_none() {
@@ -301,7 +306,7 @@ impl App {
 
     /// Tangani ketikan "dns:https://…". Benar bila itu memang perintah DNS.
     pub(in super::super) fn typed_dns(&mut self, t: &str) -> bool {
-        let Some(v) = t.trim().strip_prefix("dns:") else { return false };
+        let Some(v) = t.trim().strip_prefix("dns:").filter(|_| engine::CAN_DOH) else { return false };
         match store::doh_url(v) {
             Some(u) => {
                 self.set.dns_own = u;
@@ -323,6 +328,11 @@ impl App {
         let s = move |v: i32| v * dpi / 96;
         let gap = s(12);
         let (ga, gb) = self.grad();
+        if !engine::CAN_DOH {
+            let about = "Mesin web di sistem ini selalu memakai DNS dari pengaturan jaringan komputer";
+            self.row_card(c, rect(x, y, w, s(68)), "\u{E72E}", "DNS bawaan sistem dipakai", about, x + w - s(18), 0.0);
+            return y + s(68) + s(10);
+        }
         let cols = if w >= s(640) { 4 } else { 2 };
         let tw = (w - (cols - 1) * gap) / cols;
         for (i, d) in DNS.iter().enumerate() {
@@ -351,7 +361,7 @@ impl App {
         if self.env.is_some() && engine::dns_active() != self.dns_url() {
             self.button_row(c, r, "\u{E72C}", "Terapkan sekarang", "Semua halaman yang terbuka akan dimuat ulang", "Terapkan", 7, true);
         } else {
-            let safe = if self.set.dns == 0 { "DNS Windows kamu tidak diubah" } else { "Terenkripsi, dan hanya berlaku di Madify" };
+            let safe = if self.set.dns == 0 { "DNS komputermu tidak diubah" } else { "Terenkripsi, dan hanya berlaku di Madify" };
             let t = if self.set.dns == 0 { "DNS bawaan sistem dipakai" } else { "DNS pilihanmu dipakai" };
             self.row_card(c, r, "\u{E72E}", t, safe, r.right - s(18), 0.0);
         }
@@ -378,10 +388,12 @@ impl App {
         c.text(&host, &rect(x + s(16), y + s(166), w - s(32), s(24)), &self.fonts.semi, self.ac(), CENTER);
         c.text(tr(sub), &rect(x + s(16), y + s(192), w - s(32), s(24)), &self.fonts.ui, k.dim, CENTER);
         let bw = c.text_width(tr("Coba lagi"), &self.fonts.semi) + s(70);
-        let dw = c.text_width(tr("Pilih DNS"), &self.fonts.semi) + s(70);
+        let dw = if engine::CAN_DOH { c.text_width(tr("Pilih DNS"), &self.fonts.semi) + s(70) } else { -s(10) };
         let l = a.right / 2 - (bw + dw + s(10)) / 2;
         self.pill(c, rect(l, y + s(242), bw, s(42)), "\u{E72C}", "Coba lagi", Hit::Reload, true);
-        self.pill(c, rect(l + bw + s(10), y + s(242), dw, s(42)), "\u{E774}", "Pilih DNS", Hit::PickDns, false);
+        if engine::CAN_DOH {
+            self.pill(c, rect(l + bw + s(10), y + s(242), dw, s(42)), "\u{E774}", "Pilih DNS", Hit::PickDns, false);
+        }
     }
 
 
@@ -460,14 +472,17 @@ impl App {
                 1 => self.modals.push(Modal::ConfirmClearData),
                 2 => self.open_page(Page::Memory),
                 3 => {
+                    #[cfg(windows)]
                     let _ = std::process::Command::new("explorer.exe").arg(&self.dir).spawn();
+                    #[cfg(not(windows))]
+                    crate::shell::open(&self.dir);
                 }
                 4 => self.command(Cmd::Burn),
                 6 => self.intro_start(),
                 7 => self.restart_engine(),
                 8 => {
                     if let Err(e) = crate::shell::ask_default() {
-                        self.modals.push(Modal::Msg(format!("{}\n\n{e}", tr("Pengaturan Windows tidak bisa dibuka."))));
+                        self.modals.push(Modal::Msg(format!("{}\n\n{e}", tr("Browser default tidak bisa diatur."))));
                     }
                 }
                 9 => self.modals.push(Modal::ImportMenu),

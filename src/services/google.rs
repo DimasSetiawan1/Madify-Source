@@ -257,18 +257,75 @@ pub fn http_max(method: &str, url: &str, headers: &str, body: &[u8], max: usize)
     }
 }
 
-/// Batasan sementara: di luar Windows belum ada lapisan HTTPS karena TLS butuh dependency baru,
-/// jadi seluruh permintaan jaringan ditolak dengan pesan jelas. Akibatnya login Google belum
-/// berfungsi di sistem ini; verifikasi integritas (sha256) tetap berjalan normal.
 #[cfg(not(windows))]
 pub fn http(method: &str, url: &str, headers: &str, body: &[u8]) -> Result<Vec<u8>, String> {
     http_max(method, url, headers, body, 20_000_000)
 }
 
-/// Pasangan `http` untuk non-Windows; lihat komentar di atas.
+/// Permintaan HTTP lewat libsoup milik sistem (TLS dan proxy ikut pengaturan sistem).
 #[cfg(not(windows))]
-pub fn http_max(_method: &str, _url: &str, _headers: &str, _body: &[u8], _max: usize) -> Result<Vec<u8>, String> {
-    Err("Permintaan jaringan (HTTPS) belum tersedia di sistem ini.".into())
+pub fn http_max(method: &str, url: &str, headers: &str, body: &[u8], max: usize) -> Result<Vec<u8>, String> {
+    use crate::plat::gtk::{self, P};
+    use std::ptr::null_mut;
+    /// Objek GLib yang dilepas saat keluar lewat jalur mana pun.
+    struct O(P);
+    impl Drop for O {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { gtk::g_object_unref(self.0) };
+            }
+        }
+    }
+    if !gtk::ada_soup() {
+        return Err("libsoup-3.0".into());
+    }
+    unsafe {
+        let s = O(gtk::soup_session_new());
+        gtk::soup_session_set_timeout(s.0, 15);
+        gtk::soup_session_set_user_agent(s.0, c"Madify".as_ptr());
+        let m = O(gtk::soup_message_new(gtk::cstr(method).as_ptr(), gtk::cstr(url).as_ptr()));
+        if m.0.is_null() {
+            return Err("alamat".into());
+        }
+        let h = gtk::soup_message_get_request_headers(m.0);
+        let mut tipe = gtk::cstr("application/octet-stream");
+        for (k, v) in headers.lines().filter_map(|l| l.split_once(':')) {
+            if k.eq_ignore_ascii_case("content-type") {
+                tipe = gtk::cstr(v.trim());
+            } else {
+                gtk::soup_message_headers_append(h, gtk::cstr(k.trim()).as_ptr(), gtk::cstr(v.trim()).as_ptr());
+            }
+        }
+        if !body.is_empty() {
+            let b = gtk::g_bytes_new(body.as_ptr(), body.len());
+            gtk::soup_message_set_request_body_from_bytes(m.0, tipe.as_ptr(), b);
+            gtk::g_bytes_unref(b);
+        }
+        let mut e = null_mut();
+        let masuk = O(gtk::soup_session_send(s.0, m.0, null_mut(), &mut e));
+        if masuk.0.is_null() {
+            return Err(gtk::ambil_galat(e).2);
+        }
+        let mut out = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            let n = gtk::g_input_stream_read(masuk.0, buf.as_mut_ptr(), buf.len(), null_mut(), &mut e);
+            if n < 0 {
+                return Err(gtk::ambil_galat(e).2);
+            }
+            if n == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..n as usize]);
+            if out.len() > max {
+                return Err("jawaban terlalu besar".into());
+            }
+        }
+        match gtk::soup_message_get_status(m.0) {
+            200 => Ok(out),
+            code => Err(format!("HTTP {code}")),
+        }
+    }
 }
 
 fn param(query: &str, name: &str) -> Option<String> {
@@ -377,8 +434,6 @@ mod tests {
     }
 
     /// Alur penuh memakai server tiruan lokal sebagai pengganti Google.
-    /// Di luar Windows HTTP masih merupakan stub, jadi alur ini hanya diuji di Windows.
-    #[cfg(windows)]
     #[test]
     fn alur_login_tiruan() {
         let srv = TcpListener::bind("127.0.0.1:0").unwrap();

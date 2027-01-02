@@ -490,7 +490,11 @@ impl App {
             self.tabs[i].pip = on;
         }
         if !on && !off {
-            self.modals.push(Modal::Msg(tr("Tidak ada video yang bisa dipindah di halaman ini. Putar videonya dulu, lalu coba lagi.").into()));
+            self.modals.push(Modal::Msg(if engine::CAN_PIP {
+                tr("Tidak ada video yang bisa dipindah di halaman ini. Putar videonya dulu, lalu coba lagi.").into()
+            } else {
+                tr("Mesin web di sistem ini belum mendukung video di jendela kecil.").into()
+            }));
         }
     }
 

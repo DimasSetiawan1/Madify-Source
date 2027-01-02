@@ -26,6 +26,7 @@ document.documentElement.style.overflow='hidden';document.body.appendChild(wrap)
 wrap.addEventListener('keydown',e=>{if(e.key==='Escape'){wrap.remove();document.documentElement.style.overflow='';}});
 return 'on';}catch(e){return String(e);}})()"#;
 
+#[cfg(windows)]
 pub(super) const PIP_JS: &str = r#"(async()=>{const all=[];const walk=d=>{all.push(...d.querySelectorAll('video'));
 for(const f of d.querySelectorAll('iframe')){try{if(f.contentDocument)walk(f.contentDocument)}catch{}}};walk(document);
 const on=all.map(v=>v.ownerDocument).find(d=>d.pictureInPictureElement);

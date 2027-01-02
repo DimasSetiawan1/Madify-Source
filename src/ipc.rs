@@ -21,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::store;
 
 /// Harus sama dengan `app::ipc::COPY_IPC`.
+#[cfg(windows)]
 const COPY_IPC: usize = 0x4d41445a;
 #[cfg(windows)]
 const CLASS: PCWSTR = w!("MadifyJendela");
@@ -60,22 +61,45 @@ fn find(dir: &std::path::Path) -> Option<HWND> {
     }
 }
 
-/// Kirim perintah, tunggu balasan. `Err` berisi kode keluar yang disarankan.
+/// Soket jendela Madify untuk satu folder data, di folder sesi milik pengguna ini.
+#[cfg(not(windows))]
+pub fn soket(dir: &std::path::Path) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    std::fs::canonicalize(dir).unwrap_or_else(|_| dir.into()).hash(&mut h);
+    let nama = format!("madify-{:016x}.sock", h.finish());
+    std::env::var_os("XDG_RUNTIME_DIR").map_or_else(|| dir.join("madify.sock"), |d| PathBuf::from(d).join(nama))
+}
+
+/// Serahkan perintah ke jendela yang memakai folder data yang sama.
 #[cfg(windows)]
-fn send(payload: &Value, wait: Duration) -> Result<Value, (i32, String)> {
-    let dir = store::data_dir();
-    let Some(hwnd) = find(&dir) else {
+fn deliver(raw: &str) -> Result<(), (i32, String)> {
+    let Some(hwnd) = find(&store::data_dir()) else {
         return Err((2, "no-window: Madify tidak sedang berjalan".into()));
     };
-    let path = tmp("r");
-    let _ = std::fs::remove_file(&path);
-    let mut body = payload.clone();
-    body["reply"] = json!(path.to_string_lossy());
-    let raw = body.to_string();
     let c = COPYDATASTRUCT { dwData: COPY_IPC, cbData: raw.len() as u32, lpData: raw.as_ptr() as *mut _ };
     unsafe {
         SendMessageW(hwnd, WM_COPYDATA, None, Some(LPARAM(&c as *const _ as isize)));
     }
+    Ok(())
+}
+
+/// Serahkan perintah ke jendela yang memakai folder data yang sama.
+#[cfg(not(windows))]
+fn deliver(raw: &str) -> Result<(), (i32, String)> {
+    use std::io::Write;
+    std::os::unix::net::UnixStream::connect(soket(&store::data_dir()))
+        .and_then(|mut s| s.write_all(format!("C{raw}").as_bytes()))
+        .map_err(|_| (2, "no-window: Madify tidak sedang berjalan".into()))
+}
+
+/// Kirim perintah, tunggu balasan. `Err` berisi kode keluar yang disarankan.
+fn send(payload: &Value, wait: Duration) -> Result<Value, (i32, String)> {
+    let path = tmp("r");
+    let _ = std::fs::remove_file(&path);
+    let mut body = payload.clone();
+    body["reply"] = json!(path.to_string_lossy());
+    deliver(&body.to_string())?;
     let start = Instant::now();
     while start.elapsed() < wait {
         if let Ok(bytes) = std::fs::read(&path) {
@@ -85,13 +109,6 @@ fn send(payload: &Value, wait: Duration) -> Result<Value, (i32, String)> {
         std::thread::sleep(Duration::from_millis(20));
     }
     Err((3, format!("timeout: jendela tidak membalas dalam {}s (jalankan madify dengan --ipc)", wait.as_secs())))
-}
-
-/// Di luar Windows belum ada jendela yang bisa dikirimi perintah, jadi CLI
-/// melaporkan hal yang sama seperti saat Madify tidak berjalan.
-#[cfg(not(windows))]
-fn send(_payload: &Value, _wait: Duration) -> Result<Value, (i32, String)> {
-    Err((2, "no-window: kendali CLI baru tersedia di Windows".into()))
 }
 
 /// Satu perintah dari argumen CLI. `None` bila argumen tidak memakai `--cli`.

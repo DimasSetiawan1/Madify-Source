@@ -41,7 +41,7 @@ pub fn lerp_argb(a: u32, b: u32, t: f32) -> u32 {
         let ca = (a >> sh) & 0xff;
         let cb = (b >> sh) & 0xff;
         let v = ca as f32 + (cb as f32 - ca as f32) * t;
-        out |= (v.round().clamp(0.0, 255.0) as u32) << sh;
+        out |= ((v + 0.5) as u32) << sh;
     }
     out
 }
@@ -63,7 +63,7 @@ pub fn blend(dst: u32, src: u32, cover: f32) -> u32 {
         let d = (dst >> sh) & 0xff;
         let s = (src >> sh) & 0xff;
         let v = s as f32 * sa + d as f32 * (1.0 - sa);
-        out |= (v.round().clamp(0.0, 255.0) as u32) << sh;
+        out |= ((v + 0.5) as u32) << sh;
     }
     out | 0xff00_0000
 }
@@ -207,7 +207,14 @@ impl Bitmap {
         }
         let denom = width(r).max(1) as f32;
         for y in c.top..c.bottom {
-            for x in c.left..c.right {
+            // Bagian tengah baris berlubang penuh, jadi cukup dua tepinya yang dihitung.
+            let (mut lubang0, mut lubang1) = (c.right, c.right);
+            if y >= inner.top && y < inner.bottom {
+                let dalam = corner_inset(y as f32 + 0.5, inner.top as f32, inner.bottom as f32, ((radius - t).max(0) as f32).min(width(&inner) as f32 / 2.0).min(height(&inner) as f32 / 2.0)).ceil() as i32;
+                lubang0 = (inner.left + dalam).clamp(c.left, c.right);
+                lubang1 = (inner.right - dalam).clamp(lubang0, c.right);
+            }
+            for x in (c.left..lubang0).chain(lubang1..c.right) {
                 // Cakupan bingkai = cakupan luar dikurangi cakupan lubang dalam.
                 let outer = coverage_at(r, radius as f32, x, y);
                 let hole = coverage_at(&inner, (radius - t).max(0) as f32, x, y);
@@ -294,45 +301,9 @@ impl Bitmap {
     /// Dipakai untuk bentuk yang tidak bisa dinyatakan sebagai kotak bersudut
     /// bulat (mis. logo dan siluet tab). Anti-alias memakai 4 subsampel per piksel.
     pub fn fill_polygon(&mut self, pts: &[(f32, f32)], ink: Ink, smooth: bool) {
-        if pts.len() < 3 {
-            return;
-        }
-        let (mut l, mut r, mut tp, mut bt) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-        for (x, y) in pts {
-            l = l.min(*x);
-            r = r.max(*x);
-            tp = tp.min(*y);
-            bt = bt.max(*y);
-        }
-        let c = self.clip(&Rect {
-            left: l.floor() as i32 - 1,
-            top: tp.floor() as i32 - 1,
-            right: r.ceil() as i32 + 1,
-            bottom: bt.ceil() as i32 + 1,
-        });
-        if width(&c) <= 0 || height(&c) <= 0 {
-            return;
-        }
+        let (l, r) = pts.iter().fold((f32::MAX, f32::MIN), |(l, r), p| (l.min(p.0), r.max(p.0)));
         let span = (r - l).max(1.0);
-        // Pola subsampel: tengah saja bila tidak perlu halus.
-        let subs: &[(f32, f32)] = if smooth { &[(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] } else { &[(0.5, 0.5)] };
-        let step = 1.0 / subs.len() as f32;
-        for y in c.top..c.bottom {
-            for x in c.left..c.right {
-                let mut hits = 0.0;
-                for (ox, oy) in subs {
-                    if inside_polygon(x as f32 + ox, y as f32 + oy, pts) {
-                        hits += 1.0;
-                    }
-                }
-                let cover = hits * step;
-                if cover <= 0.0 {
-                    continue;
-                }
-                let t = ((x as f32 + 0.5 - l) / span).clamp(0.0, 1.0);
-                self.put(x, y, ink.at(t), cover);
-            }
-        }
+        self.fill_polygon_where(pts, smooth, |x, _| ink.at((x - l) / span));
     }
 
     /// Isi poligon dengan gradien vertikal (atas ke bawah).
@@ -367,47 +338,54 @@ impl Bitmap {
             return;
         }
         let span = (bottom - top).max(1.0);
-        self.fill_polygon_where(pts, smooth, |y| lerp_argb(a1, a2, ((y - top) / span).clamp(0.0, 1.0)));
+        self.fill_polygon_where(pts, smooth, |_, y| lerp_argb(a1, a2, ((y - top) / span).clamp(0.0, 1.0)));
     }
 
-    /// Isi poligon dengan warna dari fungsi posisi baris.
-    fn fill_polygon_where(&mut self, pts: &[(f32, f32)], smooth: bool, color: impl Fn(f32) -> u32) {
+    /// Isi poligon dengan warna dari fungsi posisi piksel.
+    ///
+    /// Tiap subbaris dipotong dengan sisi poligon, lalu cakupan sebaris dijumlahkan lewat
+    /// selisih, jadi biayanya sebanding dengan jumlah sisi, bukan sisi kali piksel.
+    fn fill_polygon_where(&mut self, pts: &[(f32, f32)], smooth: bool, color: impl Fn(f32, f32) -> u32) {
         if pts.len() < 3 {
             return;
         }
-        let (mut l, mut r, mut tp, mut bt) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-        for (x, y) in pts {
-            l = l.min(*x);
-            r = r.max(*x);
-            tp = tp.min(*y);
-            bt = bt.max(*y);
-        }
-        let c = self.clip(&Rect {
-            left: l.floor() as i32 - 1,
-            top: tp.floor() as i32 - 1,
-            right: r.ceil() as i32 + 1,
-            bottom: bt.ceil() as i32 + 1,
-        });
-        if width(&c) <= 0 || height(&c) <= 0 {
-            return;
-        }
-        let subs: &[(f32, f32)] =
-            if smooth { &[(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] } else { &[(0.5, 0.5)] };
-        let step = 1.0 / subs.len() as f32;
-        for y in c.top..c.bottom {
-            let col = color(y as f32 + 0.5);
-            for x in c.left..c.right {
-                let mut hits = 0.0;
-                for (ox, oy) in subs {
-                    if inside_polygon(x as f32 + ox, y as f32 + oy, pts) {
-                        hits += 1.0;
+        let (tp, bt) = pts.iter().fold((f32::MAX, f32::MIN), |(t, b), p| (t.min(p.1), b.max(p.1)));
+        let subs: &[f32] = if smooth { &[0.25, 0.75] } else { &[0.5] };
+        let step = 1.0 / (subs.len() * subs.len()) as f32;
+        let lebar = self.w.max(0);
+        let mut beda = vec![0i32; lebar as usize + 1];
+        let mut potong: Vec<f32> = Vec::new();
+        for y in (tp.floor() as i32 - 1).max(0)..(bt.ceil() as i32 + 1).min(self.h) {
+            let (mut kiri, mut kanan) = (lebar, 0);
+            for oy in subs {
+                let py = y as f32 + oy;
+                potong.clear();
+                let mut a = pts[pts.len() - 1];
+                for &b in pts {
+                    if (a.1 > py) != (b.1 > py) {
+                        potong.push(b.0 + (py - b.1) / (a.1 - b.1) * (a.0 - b.0));
+                    }
+                    a = b;
+                }
+                potong.sort_by(f32::total_cmp);
+                for ruas in potong.chunks_exact(2) {
+                    for ox in subs {
+                        let x0 = ((ruas[0] - ox).ceil() as i32).clamp(0, lebar);
+                        let x1 = ((ruas[1] - ox).ceil() as i32).clamp(0, lebar);
+                        beda[x0 as usize] += 1;
+                        beda[x1 as usize] -= 1;
+                        (kiri, kanan) = (kiri.min(x0), kanan.max(x1));
                     }
                 }
-                let cover = hits * step;
-                if cover > 0.0 {
-                    self.put(x, y, col, cover);
+            }
+            let mut isi = 0;
+            for x in kiri..kanan {
+                isi += std::mem::take(&mut beda[x as usize]);
+                if isi > 0 {
+                    self.put(x, y, color(x as f32 + 0.5, y as f32 + 0.5), isi as f32 * step);
                 }
             }
+            beda[kanan as usize] = 0;
         }
     }
 
@@ -430,50 +408,91 @@ impl Bitmap {
             right: (r + half + 2.0).ceil() as i32,
             bottom: (bt + half + 2.0).ceil() as i32,
         });
-        let segs: Vec<((f32, f32), (f32, f32))> =
-            pts.windows(2).map(|w| (w[0], w[1])).collect();
-        for y in box_.top..box_.bottom {
-            for x in box_.left..box_.right {
-                let (sx, sy) = (x as f32 + 0.5, y as f32 + 0.5);
-                let mut best = f32::MAX;
-                for (a, b) in &segs {
-                    best = best.min(dist_to_segment(sx, sy, *a, *b));
-                }
-                let cover = (half + 0.5 - best).clamp(0.0, 1.0);
-                if cover > 0.0 {
-                    self.put(x, y, argb, cover * alpha_of(argb));
+        // Tiap ruas hanya menyentuh kotaknya sendiri; cakupan terbesar yang dipakai.
+        let (bw, bh) = (width(&box_), height(&box_));
+        if bw <= 0 || bh <= 0 {
+            return;
+        }
+        let mut cakupan = vec![0f32; (bw * bh) as usize];
+        for s in pts.windows(2) {
+            let (a, b) = (s[0], s[1]);
+            let x0 = ((a.0.min(b.0) - half - 1.0).floor() as i32).max(box_.left);
+            let x1 = ((a.0.max(b.0) + half + 2.0).ceil() as i32).min(box_.right);
+            let y0 = ((a.1.min(b.1) - half - 1.0).floor() as i32).max(box_.top);
+            let y1 = ((a.1.max(b.1) + half + 2.0).ceil() as i32).min(box_.bottom);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let c = half + 0.5 - dist_to_segment(x as f32 + 0.5, y as f32 + 0.5, a, b);
+                    let lama = &mut cakupan[((y - box_.top) * bw + x - box_.left) as usize];
+                    *lama = lama.max(c.min(1.0));
                 }
             }
         }
+        for (i, c) in cakupan.into_iter().enumerate().filter(|(_, c)| *c > 0.0) {
+            self.put(box_.left + i as i32 % bw, box_.top + i as i32 / bw, argb, c * alpha_of(argb));
+        }
     }
 
-    /// Glow radial persegi: serangkaian kotak bersudut bulat yang menyusut.
+    /// Glow radial persegi: kotak bersudut bulat yang menyusut, warnanya sama semua.
+    ///
+    /// Lapisannya bersarang, jadi alfa gabungan tiap ruas baris cukup dihitung sekali dan
+    /// tiap piksel dicampur satu kali, bukan sekali untuk setiap lapisan.
     pub fn glowing(&mut self, r: &Rect, rgb: u32, a: f32) {
         let (rx, ry) = (width(r) as f32 / 2.0, height(r) as f32 / 2.0);
         if rx < 2.0 || ry < 2.0 {
             return;
         }
-        let (cx, cy) = ((r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0);
+        let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
         let steps = 48;
+        let mut tembus = 1.0;
+        let mut lapis = Vec::with_capacity(steps);
         for i in 0..steps {
             let t = i as f32 / steps as f32;
             let k = (1.0 - t) * (1.0 - t);
             let al = (a * k * 255.0 / steps as f32 * 1.6).clamp(0.0, 255.0) as u32;
-            if al == 0 {
-                continue;
-            }
             let (w, h) = ((rx * (1.0 - t)) as i32, (ry * (1.0 - t)) as i32);
-            if w < 1 || h < 1 {
-                continue;
+            if al == 0 || w < 1 || h < 1 {
+                break;
             }
-            let er = Rect {
-                left: cx as i32 - w,
-                top: cy as i32 - h,
-                right: cx as i32 + w,
-                bottom: cy as i32 + h,
-            };
-            let rad = (w.min(h) as f32 * 0.62) as i32;
-            self.fill_rounded(&er, rad, Ink::solid(al << 24 | rgb & 0x00ff_ffff));
+            tembus *= 1.0 - al as f32 / 255.0;
+            lapis.push((w, h, (w.min(h) as f32 * 0.62).floor(), 1.0 - tembus));
+        }
+        let warna = rgb | 0xff00_0000;
+        for y in r.top.max(0)..r.bottom.min(self.h) {
+            // Ruas lapisan sebelumnya; lapisan berikutnya selalu berada di dalamnya.
+            let mut luar: Option<(i32, i32, f32)> = None;
+            for &(w, h, rad, al) in &lapis {
+                if y < cy - h || y >= cy + h {
+                    break;
+                }
+                let inset = corner_inset(y as f32 + 0.5, (cy - h) as f32, (cy + h) as f32, rad).round() as i32;
+                let (mut kiri, mut kanan) = (cx - w + inset, cx + w - inset);
+                if let Some((l, r, al)) = luar {
+                    (kiri, kanan) = (kiri.max(l), kanan.min(r));
+                    self.ruas(y, l, kiri.min(r), warna, al);
+                    self.ruas(y, kanan.max(kiri), r, warna, al);
+                }
+                if kanan <= kiri {
+                    luar = None;
+                    break;
+                }
+                luar = Some((kiri, kanan, al));
+            }
+            if let Some((l, r, al)) = luar {
+                self.ruas(y, l, r, warna, al);
+            }
+        }
+    }
+
+    /// Campur satu ruas mendatar `[x0, x1)` dengan warna dan cakupan yang sama.
+    fn ruas(&mut self, y: i32, x0: i32, x1: i32, argb: u32, cover: f32) {
+        let (x0, x1) = (x0.max(0), x1.min(self.w));
+        if y < 0 || y >= self.h || x1 <= x0 {
+            return;
+        }
+        let b = (y * self.w) as usize;
+        for p in &mut self.px[b + x0 as usize..b + x1 as usize] {
+            *p = blend(*p, argb, cover);
         }
     }
 
@@ -492,10 +511,17 @@ impl Bitmap {
 
     /// Salin `src` ke posisi `(x, y)` apa adanya (dipakai untuk double-buffer).
     pub fn blit(&mut self, src: &Bitmap, x: i32, y: i32) {
-        for sy in 0..src.h {
-            for sx in 0..src.w {
-                let v = src.px[(sy * src.w + sx) as usize];
-                self.put(x + sx, y + sy, v | 0xff00_0000, 1.0);
+        // Dipakai untuk menyalin bingkai penuh tiap gambar ulang, jadi disalin per baris.
+        let (x0, x1) = (x.max(0), (x + src.w).min(self.w));
+        if x1 <= x0 {
+            return;
+        }
+        for dy in y.max(0)..(y + src.h).min(self.h) {
+            let from = ((dy - y) * src.w + x0 - x) as usize;
+            let to = (dy * self.w + x0) as usize;
+            let n = (x1 - x0) as usize;
+            for (d, s) in self.px[to..to + n].iter_mut().zip(&src.px[from..from + n]) {
+                *d = s | 0xff00_0000;
             }
         }
     }
@@ -630,6 +656,7 @@ pub fn flatten_beziers(pts: &[(f32, f32)], steps: usize) -> Vec<(f32, f32)> {
 }
 
 /// Apakah titik berada di dalam poligon (aturan ganjil-genap).
+#[cfg(test)]
 fn inside_polygon(px: f32, py: f32, pts: &[(f32, f32)]) -> bool {
     let mut inside = false;
     let n = pts.len();
@@ -774,6 +801,33 @@ mod tests {
         b.arc(&rect(0, 0, 20, 20), 3, 0xffff_ffff, 0.0, 180.0);
         assert_eq!(b.get(10, 18), 0x00ff_ffff, "bawah terisi");
         assert_eq!(b.get(10, 1), 0x000000, "atas kosong");
+    }
+
+    #[test]
+    fn poligon_sama_dengan_uji_titik_per_piksel() {
+        // Bentuk cekung dengan sisi miring, sebagian di luar buffer.
+        let pts = [(-4.0, 3.0), (20.0, 1.5), (34.0, 30.0), (18.0, 12.0), (6.0, 41.0)];
+        let mut b = Bitmap::new(30, 36);
+        b.fill_polygon(&pts, Ink::solid(0xffff_ffff), true);
+        for y in 0..36 {
+            for x in 0..30 {
+                let n = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]
+                    .iter()
+                    .filter(|(ox, oy)| inside_polygon(x as f32 + ox, y as f32 + oy, &pts))
+                    .count();
+                assert_eq!(b.get(x, y) & 0xff, blend(0, 0xffff_ffff, n as f32 / 4.0) & 0xff, "piksel {x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn glow_terang_di_tengah_dan_memudar_ke_tepi() {
+        let mut b = Bitmap::new(200, 120);
+        b.glowing(&Rect { left: 0, top: 0, right: 200, bottom: 120 }, 0xffffff, 0.34);
+        let baris: Vec<u32> = (0..=100).map(|x| b.get(x, 60) & 0xff).collect();
+        assert!(baris.windows(2).all(|w| w[0] <= w[1]), "harus makin terang ke tengah: {baris:?}");
+        assert!(baris[100] > baris[0] + 10);
+        assert_eq!(b.get(0, 0) & 0xff, 0, "pojok tetap gelap");
     }
 
     #[test]

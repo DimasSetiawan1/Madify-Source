@@ -31,6 +31,14 @@ thread_local! {
 /// Nomor tab untuk jendela kecil ekstensi, yang bukan tab.
 pub const POP_ID: u64 = u64::MAX;
 
+/// Nama mesin, dan kemampuan yang tidak dimiliki semua mesin (lihat `soft.rs`).
+pub const NAME: &str = "WebView2";
+pub const CAN_EXT: bool = true;
+pub const CAN_PAUSE: bool = true;
+pub const CAN_DOH: bool = true;
+pub const CAN_COUNT: bool = true;
+pub const CAN_PIP: bool = true;
+
 pub type Env = ICoreWebView2Environment;
 pub type Controller = ICoreWebView2Controller;
 pub type DownloadOp = ICoreWebView2DownloadOperation;

@@ -52,7 +52,7 @@ Otomatis|Automatic|Automático|自动
 Gelap|Dark|Oscuro|深色
 Terang|Light|Claro|浅色
 Mode warna|Color mode|Modo de color|颜色模式
-Otomatis mengikuti Windows|Automatic follows Windows|Automático sigue a Windows|自动跟随 Windows
+Otomatis mengikuti sistem|Automatic follows the system|Automático sigue al sistema|自动跟随系统
 Bar bookmark|Bookmarks bar|Barra de marcadores|书签栏
 Deretan bookmark di bawah kotak alamat|Your bookmarks below the address bar|Tus marcadores bajo la barra de direcciones|在地址栏下方显示书签
 Kawah Hidup|Living Crater|Cráter vivo|活火山
@@ -113,12 +113,16 @@ Pindah tab|Switch tab|Cambiar de pestaña|切换标签页
 Kotak alamat|Address bar|Barra de direcciones|地址栏
 Bookmark halaman|Bookmark this page|Guardar en marcadores|收藏此页
 Cari di halaman|Find in page|Buscar en la página|页内查找
+{} ditemukan|{} found|{} encontrados|找到 {} 个
+Tidak ditemukan|Not found|No se encontró|未找到
+Hasil sebelumnya|Previous result|Resultado anterior|上一个结果
+Hasil berikutnya|Next result|Resultado siguiente|下一个结果
 Jendela privat|Private window|Ventana privada|隐私窗口
 Muat ulang|Reload|Recargar|重新加载
 Layar penuh|Full screen|Pantalla completa|全屏
 Home page|Home page|Página de inicio|主页
 Versi {}|Version {}|Versión {}|版本 {}
-Aplikasi ditulis dengan Rust  ·  Mesin web: WebView2 {}|App written in Rust  ·  Web engine: WebView2 {}|App escrita en Rust  ·  Motor web: WebView2 {}|应用使用 Rust 编写  ·  网页引擎：WebView2 {}
+Aplikasi ditulis dengan Rust  ·  Mesin web: {} {}|App written in Rust  ·  Web engine: {} {}|App escrita en Rust  ·  Motor web: {} {}|应用使用 Rust 编写  ·  网页引擎：{} {}
 Putar ulang sambutan|Replay the welcome tour|Repetir la bienvenida|重播欢迎向导
 Animasi pembuka dan pilihan awal|Opening animation and first choices|Animación inicial y primeras opciones|开场动画与初始选项
 Putar|Play|Ver|播放
@@ -157,7 +161,7 @@ Masih ada unduhan yang berjalan. Keluar dan batalkan unduhannya?|Downloads are s
 Hapus semua riwayat? Tindakan ini tidak bisa dibatalkan.|Clear all history? This cannot be undone.|¿Borrar todo el historial? No se puede deshacer.|清除所有历史记录？此操作无法撤销。
 Hapus semua cookie, cache, dan data situs? Kamu akan keluar dari semua akun di Madify.|Clear all cookies, cache, and site data? You will be signed out of every site.|¿Borrar cookies, caché y datos de sitios? Se cerrará la sesión en todos los sitios.|清除所有 Cookie、缓存和网站数据？你将退出所有网站的登录。
 Halaman tidak bisa dibuka.|The page could not be opened.|No se pudo abrir la página.|无法打开页面。
-Mesin web (WebView2 Runtime) tidak bisa dijalankan. Pastikan sudah terpasang dan disk tidak penuh.|The web engine (WebView2 Runtime) could not start. Make sure it is installed and the disk is not full.|El motor web (WebView2 Runtime) no pudo iniciarse. Comprueba que esté instalado y que haya espacio.|网页引擎（WebView2 Runtime）无法启动。请确认已安装且磁盘未满。
+Mesin web ({}) tidak bisa dijalankan. Pastikan sudah terpasang dan disk tidak penuh.|The web engine ({}) could not start. Make sure it is installed and the disk is not full.|El motor web ({}) no pudo iniciarse. Comprueba que esté instalado y que haya espacio.|网页引擎（{}）无法启动。请确认已安装且磁盘未满。
 Alamat tidak valid:|Invalid address:|Dirección no válida:|网址无效：
 Data Madify gagal disimpan. Periksa ruang kosong di disk.|Madify could not save its data. Check the free disk space.|Madify no pudo guardar sus datos. Revisa el espacio en disco.|Madify 无法保存数据。请检查磁盘空间。
 Mesin web berhenti berulang kali. Tab dikembalikan ke home page.|The web engine keeps stopping. The tab went back to the home page.|El motor web se detiene una y otra vez. La pestaña volvió al inicio.|网页引擎反复停止。标签页已返回主页。
@@ -219,7 +223,7 @@ Keluar dari akun|Sign out|Cerrar sesión|退出登录
 Menunggu di browser…|Waiting in your browser…|Esperando en tu navegador…|正在浏览器中等待…
 Selesaikan login di browser yang baru terbuka|Finish signing in in the browser that just opened|Termina de iniciar sesión en el navegador que se abrió|请在刚打开的浏览器中完成登录
 Login Google belum aktif: berkas google.json belum ada|Google sign-in is not set up yet: google.json is missing|El inicio con Google no está configurado: falta google.json|Google 登录尚未配置：缺少 google.json
-Login Google butuh berkas google.json dari Google Cloud di samping Madify.exe. Langkahnya ada di README.md.|Google sign-in needs a google.json file from Google Cloud next to Madify.exe. The steps are in README.md.|El inicio con Google necesita un archivo google.json de Google Cloud junto a Madify.exe. Los pasos están en README.md.|Google 登录需要将 Google Cloud 的 google.json 放在 Madify.exe 旁边。步骤见 README.md。
+Login Google butuh berkas google.json dari Google Cloud di samping program Madify. Langkahnya ada di README.md.|Google sign-in needs a google.json file from Google Cloud next to the Madify program. The steps are in README.md.|El inicio con Google necesita un archivo google.json de Google Cloud junto al programa Madify. Los pasos están en README.md.|Google 登录需要将 Google Cloud 的 google.json 放在 Madify 程序旁边。步骤见 README.md。
 Login gagal. Coba lagi.|Sign-in failed. Try again.|No se pudo iniciar sesión. Inténtalo de nuevo.|登录失败，请重试。
 Privasi akun|Account privacy|Privacidad de la cuenta|账户隐私
 Hanya nama, email, dan foto yang disimpan, di komputer ini saja|Only your name, email, and photo are kept, on this computer only|Solo se guardan tu nombre, correo y foto, en este equipo|仅在此电脑上保存姓名、邮箱和头像
@@ -233,7 +237,7 @@ Grafit|Graphite|Grafito|石墨
 DNS|DNS|DNS|DNS
 Server alamat yang dipakai Madify|The address server Madify uses|El servidor de direcciones de Madify|Madify 使用的域名服务器
 Sistem|System|Sistema|系统
-Ikut pengaturan Windows|Follows Windows settings|Sigue los ajustes de Windows|跟随 Windows 设置
+Ikut pengaturan sistem|Follows system settings|Sigue los ajustes del sistema|跟随系统设置
 Blokir situs berbahaya|Blocks harmful sites|Bloquea sitios dañinos|拦截恶意网站
 Blokir iklan|Blocks ads|Bloquea anuncios|拦截广告
 Aman untuk keluarga|Family friendly|Apto para la familia|家庭友好
@@ -245,7 +249,7 @@ Semua halaman yang terbuka akan dimuat ulang|Every open page will reload|Se reca
 Terapkan|Apply|Aplicar|应用
 DNS bawaan sistem dipakai|Using the system DNS|Usando el DNS del sistema|正在使用系统 DNS
 DNS pilihanmu dipakai|Using your chosen DNS|Usando el DNS que elegiste|正在使用你选择的 DNS
-DNS Windows kamu tidak diubah|Your Windows DNS is not changed|No se cambia el DNS de Windows|不会更改 Windows 的 DNS
+DNS komputermu tidak diubah|Your computer's DNS is not changed|No se cambia el DNS de tu equipo|不会更改电脑的 DNS
 Terenkripsi, dan hanya berlaku di Madify|Encrypted, and only inside Madify|Cifrado, y solo dentro de Madify|已加密，仅在 Madify 内生效
 Tunggu unduhan selesai dulu, lalu coba lagi.|Wait for the downloads to finish, then try again.|Espera a que terminen las descargas e inténtalo de nuevo.|请等待下载完成后再试。
 Alamat ini tidak ditemukan|This address was not found|No se encontró esta dirección|找不到此网址
@@ -262,6 +266,7 @@ Beri tahu versi baru|Tell me about new versions|Avisar de nuevas versiones|有�
 Madify menanyakan rilis terbaru ke GitHub|Madify asks GitHub for the latest release|Madify consulta en GitHub la última versión|Madify 向 GitHub 查询最新版本
 Madify {} sudah tersedia|Madify {} is available|Madify {} ya está disponible|Madify {} 已发布
 Madify dibuka ulang setelah diperbarui, tab kamu tetap ada|Madify reopens after updating, and your tabs stay|Madify se reabre tras actualizarse y conserva tus pestañas|更新后 Madify 会重新打开，标签页会保留
+Halaman unduhannya dibuka di tab baru|The download page opens in a new tab|La página de descarga se abre en una pestaña nueva|下载页面会在新标签页中打开
 Perbarui|Update|Actualizar|更新
 Mengunduh…|Downloading…|Descargando…|正在下载…
 Pembaruan gagal. Coba lagi nanti.|The update failed. Try again later.|La actualización falló. Inténtalo más tarde.|更新失败，请稍后重试。
@@ -302,7 +307,7 @@ Browser default|Default browser|Navegador predeterminado|默认浏览器
 Tautan dari aplikasi lain dibuka di Madify|Links from other apps open in Madify|Los enlaces de otras aplicaciones se abren en Madify|其他应用中的链接会在 Madify 中打开
 Buka pengaturan Windows, lalu pilih Madify|Opens Windows settings, where you choose Madify|Abre la configuración de Windows para elegir Madify|打开 Windows 设置并选择 Madify
 Jadikan default|Make default|Predeterminar|设为默认
-Pengaturan Windows tidak bisa dibuka.|Windows settings could not be opened.|No se pudo abrir la configuración de Windows.|无法打开 Windows 设置。
+Browser default tidak bisa diatur.|The default browser could not be set.|No se pudo definir el navegador predeterminado.|无法设置默认浏览器。
 Impor bookmark|Import bookmarks|Importar marcadores|导入书签
 Dari Chrome, Edge, Brave, Vivaldi, atau Opera di komputer ini|From Chrome, Edge, Brave, Vivaldi, or Opera on this computer|Desde Chrome, Edge, Brave, Vivaldi u Opera en este equipo|从此电脑上的 Chrome、Edge、Brave、Vivaldi 或 Opera 导入
 Impor|Import|Importar|导入
@@ -311,6 +316,7 @@ Bookmark di browser itu tidak bisa dibaca.|The bookmarks in that browser could n
 {} bookmark ditambahkan. Yang sudah ada tidak digandakan.|{} bookmarks added. Ones you already had were skipped.|{} marcadores añadidos. Se omitieron los que ya tenías.|已添加 {} 个书签，已有的书签已跳过。
 Video di jendela kecil|Picture-in-picture|Imagen en imagen|画中画
 Tidak ada video yang bisa dipindah di halaman ini. Putar videonya dulu, lalu coba lagi.|No video on this page can be moved. Play the video first, then try again.|Ningún vídeo de esta página se puede mover. Reprodúcelo primero e inténtalo de nuevo.|此页面没有可移动的视频。请先播放视频，然后重试。
+Mesin web di sistem ini belum mendukung video di jendela kecil.|The web engine on this system does not support video in a small window yet.|El motor web de este sistema aún no admite video en una ventana pequeña.|此系统的网页引擎尚不支持小窗口视频。
 Ekstensi|Extensions|Extensiones|扩展程序
 {} terpasang|{} installed|{} instaladas|已安装 {} 个
 Terpasang|Installed|Instalada|已安装
@@ -366,3 +372,14 @@ Keluarkan dari grup|Remove from group|Quitar del grupo|移出分组
 Nama grup|Group name|Nombre del grupo|分组名称
 Pembaruan otomatis|Automatic updates|Actualizaciones automáticas|自动更新
 Periksa versi baru dan tampilkan pemberitahuan|Check for new versions and show notifications|Buscar nuevas versiones y mostrar avisos|检查新版本并显示通知
+Permintaan ke server iklan dan pelacak tidak dikirim|Requests to ad and tracker servers are not sent|No se envían solicitudes a servidores de anuncios y rastreo|不会向广告和跟踪服务器发送请求
+Tautan dari aplikasi lain akan dibuka di Madify|Links from other apps will open in Madify|Los enlaces de otras aplicaciones se abrirán en Madify|其他应用中的链接将在 Madify 中打开
+Mesin web di sistem ini tidak mendukung ekstensi Chrome.|The web engine on this system does not support Chrome extensions.|El motor web de este sistema no admite extensiones de Chrome.|此系统的网页引擎不支持 Chrome 扩展程序。
+Mesin web di sistem ini selalu memakai DNS dari pengaturan jaringan komputer|The web engine on this system always uses the DNS from your network settings|El motor web de este sistema siempre usa el DNS de los ajustes de red|此系统的网页引擎始终使用电脑网络设置中的 DNS
+Halaman ini berhenti mendadak|This page stopped unexpectedly|Esta página se detuvo de forma inesperada|此页面意外停止
+Muat ulang untuk membukanya lagi|Reload to open it again|Recárgala para volver a abrirla|重新加载即可再次打开
+{} ingin mengetahui lokasimu|{} wants to know your location|{} quiere conocer tu ubicación|{} 想获取你的位置
+{} ingin memakai kamera atau mikrofon|{} wants to use your camera or microphone|{} quiere usar tu cámara o micrófono|{} 想使用你的摄像头或麦克风
+{} ingin mengirim pemberitahuan|{} wants to send notifications|{} quiere enviar notificaciones|{} 想发送通知
+Tolak|Block|Bloquear|拒绝
+Izinkan|Allow|Permitir|允许

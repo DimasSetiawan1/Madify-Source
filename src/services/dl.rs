@@ -198,9 +198,7 @@ impl App {
                     windows::Win32::UI::Shell::ShellExecuteW(Some(self.hwnd), w!("open"), &HSTRING::from(d.path.as_path()), None, None, SW_SHOWNORMAL);
                 }
                 #[cfg(not(windows))]
-                {
-                    let _ = std::process::Command::new("xdg-open").arg(&d.path).spawn();
-                }
+                crate::shell::open(&d.path);
             }
             (1, Some(op)) => {
                 let _ = unsafe { if d.state == State::Run { op.Pause() } else { op.Resume() } };
@@ -219,7 +217,7 @@ impl App {
                 #[cfg(not(windows))]
                 {
                     if let Some(folder) = d.path.parent() {
-                        let _ = std::process::Command::new("xdg-open").arg(folder).spawn();
+                        crate::shell::open(folder);
                     }
                 }
             }
@@ -347,6 +345,9 @@ impl App {
                 acts.push(("\u{EA18}", "Tinjau", 5, true));
             } else if state == State::Stopped && resumable {
                 acts.push(("\u{E768}", "Lanjut", 1, true));
+            }
+            if !engine::CAN_PAUSE {
+                acts.retain(|a| a.2 != 1);
             }
             let mut end = r.right - s(16);
             for (g, label, what, main) in acts {
