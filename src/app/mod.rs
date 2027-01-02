@@ -82,7 +82,7 @@ pub enum Cmd {
     NewTab, CloseTab, Reopen, NextTab, PrevTab, TabN(usize), FocusUrl, Reload, Back, Forward,
     Star, History, Bookmarks, Downloads, Settings, Memory, Private, ToggleBar, Fullscreen, Print,
     ZoomIn, ZoomOut, ZoomReset, Quit, Burn, Unfull, Share,
-    Pip, SideTabs, Extensions, Reader,
+    Pip, SideTabs, Extensions, Reader, Home,
 }
 
 pub enum ExtEv {

@@ -255,7 +255,7 @@ impl Canvas {
             GdipStartPathFigure(p);
             // tepi atas panel, dari kiri ke bawah sisi kiri tab (lengkung terbalik)
             GdipAddPathLine(p, fl + q, ft, xl - c, ft);
-            GdipAddPathArc(p, xl - c, ft - c * 2.0, c * 2.0, c * 2.0, 90.0, 90.0);
+            GdipAddPathArc(p, xl - c * 2.0, ft - c * 2.0, c * 2.0, c * 2.0, 90.0, -90.0);
             // sisi kiri tab naik ke sudut atas
             GdipAddPathLine(p, xl, ft - c, xl, yt + a);
             GdipAddPathArc(p, xl, yt, a * 2.0, a * 2.0, 180.0, 90.0);
@@ -263,7 +263,7 @@ impl Canvas {
             GdipAddPathArc(p, xr - a * 2.0, yt, a * 2.0, a * 2.0, 270.0, 90.0);
             // sisi kanan tab turun lalu lengkung terbalik ke tepi atas panel
             GdipAddPathLine(p, xr, yt + a, xr, ft - c);
-            GdipAddPathArc(p, xr, ft - c * 2.0, c * 2.0, c * 2.0, 180.0, 90.0);
+            GdipAddPathArc(p, xr, ft - c * 2.0, c * 2.0, c * 2.0, 180.0, -90.0);
             GdipAddPathLine(p, xr + c, ft, fr - q, ft);
             // sudut kanan atas panel, sisi kanan, bawah, sisi kiri, lalu tutup ke awal
             GdipAddPathArc(p, fr - q * 2.0, ft, q * 2.0, q * 2.0, 270.0, 90.0);

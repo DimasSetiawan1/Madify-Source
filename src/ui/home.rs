@@ -90,7 +90,7 @@ impl App {
         // (busur 2 segmen membentuk chevron ">").
         let (gx, gy) = ((go.left + go.right) as f32 / 2.0, (go.top + go.bottom) as f32 / 2.0);
         let q = s(5) as f32;
-        c.chevron(gx - q * 0.35, gy - q, q * 2.0, s(2), k.on_accent);
+        c.chevron(gx - q * 0.35, gy - q, q * 2.0, s(2), op(k.on_accent));
         self.hits.push((b, Hit::Omni));
         let _ = (ga, gb);
     }

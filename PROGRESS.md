@@ -22,7 +22,7 @@ Angka test terakhir (keduanya lulus semua):
 
 | Target | Test lib | Test bin |
 | --- | --- | --- |
-| Linux GNU (2 Januari 2027) | 55 | 140 |
+| Linux GNU (2 Januari 2027) | 55 | 141 |
 | Windows (1 Januari 2027, sebelum GUI Linux) | 40 | 108 |
 
 Artefak di `dist/` (git-ignored, dibuat ulang lewat `build.sh`/`build.ps1`):
@@ -135,14 +135,7 @@ Tidak ada: ekstensi Chrome, jeda unduhan, DNS over HTTPS, hitungan iklan terblok
 jendela kecil. UI-nya disembunyikan. Tab tidur hanya menyembunyikan halaman; yang benar-benar
 mengembalikan memori adalah "Lepas dari memori".
 
-### 3.3 Cacat kode bersama yang dilaporkan, belum diperbaiki
-
-- `src/ui/home.rs:93` — panah tombol kirim beranda tidak tampak: `k.on_accent` tanpa alfa (`op()`).
-- `src/gfx/win32_paint.rs` `bubble` — kaki tab aktif melengkung ke arah yang salah (Linux sudah benar).
-- Baris saran digambar 36 px, tetapi klik dan tinggi jendelanya memakai 40 px.
-- Daftar pintasan: `Ctrl++` tampil sebagai dua tombol kosong; `Alt+Home` tercantum tetapi tidak dipetakan.
-
-### 3.4 Bukan task, tapi belum dicek
+### 3.3 Bukan task, tapi belum dicek
 
 - `cargo test` dan pemeriksaan manual Windows setelah GUI Linux dan perbaikan tab vertikal.
 - Perilaku Windows belum diuji manual menyeluruh (data_dir, SHA-256, jendela,

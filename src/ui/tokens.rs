@@ -162,6 +162,8 @@ pub const TAB_H: i32 = 40;
 pub const TOOL_H: i32 = 48;
 /// Tinggi bar bookmark di bawah toolbar.
 pub const BOOK_H: i32 = 32;
+/// Tinggi satu baris saran alamat.
+pub const SUGG_H: i32 = 36;
 /// Lebar tombol jendela (minimize, maximize, close).
 pub const WIN_W: i32 = 46;
 /// Tinggi tombol jendela.

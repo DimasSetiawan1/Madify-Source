@@ -335,7 +335,7 @@ impl App {
             let o = if self.cur().page == Page::Home { self.home_pill() } else { self.omni_rect(r.right) };
             let mut p = POINT { x: o.left, y: o.bottom + self.s(2) };
             let _ = ClientToScreen(self.hwnd, &mut p);
-            let h = self.s(40) * self.sugg.len() as i32;
+            let h = self.s(SUGG_H) * self.sugg.len() as i32;
             let _ = SetWindowPos(self.popup, Some(HWND_TOP), p.x, p.y, o.right - o.left, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             let _ = InvalidateRect(Some(self.popup), None, false);
         }
@@ -502,7 +502,7 @@ impl App {
     }
 
     pub(crate) fn on_suggest_click(&mut self, y: i32) -> bool {
-        let i = (y / self.s(40)).max(0) as usize;
+        let i = (y / self.s(SUGG_H)).max(0) as usize;
         if let Some(b) = self.sugg.get(i) {
             let u = b.url.clone();
             self.navigate(&u);

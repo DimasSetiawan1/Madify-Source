@@ -246,7 +246,8 @@ fn is_word_boundary(c: u16) -> bool {
 
 fn word_start(text: &[u16], caret: usize) -> usize {
     let mut start = caret.min(text.len());
-    while start > 0 && is_space(text[start - 1]) {
+    // Pemisah di kiri caret ikut dihapus, kalau tidak Ctrl+Backspace macet setelah `/`.
+    while start > 0 && is_word_boundary(text[start - 1]) {
         start -= 1;
     }
     while start > 0 && !is_word_boundary(text[start - 1]) {
@@ -692,6 +693,8 @@ mod tests {
 
         let url = "https://contoh.test/a.b";
         assert_eq!(word_start_str(url, url.encode_utf16().count()), url.encode_utf16().count() - 1);
+
+        assert_eq!(word_start_str("https://a.test/", 15), 10);
 
         let text = "awal 🌋é";
         let caret = text.encode_utf16().count();

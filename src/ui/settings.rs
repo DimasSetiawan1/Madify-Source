@@ -1,6 +1,14 @@
 //! Halaman pengaturan: tampilan, peramban, bahasa, DNS, dan baris setelan yang dipakai halaman lain.
 use crate::ui::*;
 
+/// Pecah "Ctrl+Shift+T" menjadi tuts satu per satu; `+` di ujung adalah tuts plus itu sendiri.
+fn tuts(keys: &str) -> Vec<&str> {
+    match keys.strip_suffix("++") {
+        Some(awal) => awal.split('+').chain(["+"]).collect(),
+        None => keys.split('+').collect(),
+    }
+}
+
 impl App {
     pub(in super::super) fn paint_settings(&mut self, buf: &Surface) {
         let c = Canvas::new(buf.dc);
@@ -164,7 +172,7 @@ impl App {
                     let r = rect(x + (i as i32 % cols) * (cw + gap), y + (i as i32 / cols) * s(58), cw, s(50));
                     self.card(&c, &r, 0.0);
                     let mut kx = r.right - s(12);
-                    for key in keys.split('+').rev() {
+                    for key in tuts(keys).into_iter().rev() {
                         let kw = (c.text_width(key, &self.fonts.semi) + s(18)).max(s(30));
                         let kr = rect(kx - kw, r.top + s(11), kw, s(27));
                         c.round(&RECT { bottom: kr.bottom + s(2), ..kr }, s(7), op(lerp(k.hover, ac, 0.35)));
@@ -492,5 +500,17 @@ impl App {
         if key != BUTTON {
             self.save_settings();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tuts;
+
+    #[test]
+    fn tuts_plus_tidak_hilang() {
+        assert_eq!(tuts("Ctrl++"), ["Ctrl", "+"]);
+        assert_eq!(tuts("Ctrl+Shift+T"), ["Ctrl", "Shift", "T"]);
+        assert_eq!(tuts("F11"), ["F11"]);
     }
 }

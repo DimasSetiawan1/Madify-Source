@@ -36,6 +36,7 @@
         assert_eq!(map_key(VK_BACK.0, true, false, false), None);
         assert_eq!(map_key(VK_E.0, true, true, false), Some(Cmd::Burn));
         assert_eq!(map_key(VK_P.0, false, false, true), Some(Cmd::Pip));
+        assert_eq!(map_key(VK_HOME.0, false, false, true), Some(Cmd::Home));
         assert_eq!(map_key(0x39, true, false, false), Some(Cmd::TabN(8)));
         assert_eq!(map_key(VK_T.0, false, false, false), None);
         // AltGr (Ctrl+Alt) dipakai untuk mengetik, bukan pintasan.

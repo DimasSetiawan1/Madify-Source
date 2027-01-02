@@ -144,7 +144,7 @@ web, kotak alamat, daftar saran, menu, dan bilah cari di atasnya.
 
 Paket yang dibutuhkan saat jalan: `libgtk-3-0`, `libwebkit2gtk-4.1-0` (Debian/Ubuntu).
 
-Hasil terakhir (2 Januari 2027): Linux GNU **55 + 140 lulus**; Windows `cargo check --all-targets`
+Hasil terakhir (2 Januari 2027): Linux GNU **55 + 141 lulus**; Windows `cargo check --all-targets`
 0 error 0 warning (dari Linux). `cargo test` Windows **belum** dijalankan setelah perubahan ini.
 
 ---

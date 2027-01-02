@@ -9,7 +9,7 @@ impl App {
         let k = self.col();
         let c = Canvas::new(buf.dc);
         c.fill(&r, k.raised);
-        let h = self.s(36);
+        let h = self.s(SUGG_H);
         for (i, b) in self.sugg.iter().enumerate() {
             let y = i as i32 * h;
             if i as i32 == self.sugg_sel {

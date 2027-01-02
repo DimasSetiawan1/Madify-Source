@@ -74,6 +74,7 @@ pub(crate) fn named(c: Cmd) -> Option<&'static str> {
         Cmd::SideTabs => "side_tabs",
         Cmd::Extensions => "extensions",
         Cmd::Reader => "reader",
+        Cmd::Home => "home",
     })
 }
 
@@ -84,6 +85,7 @@ pub(crate) const ALL: &[Cmd] = &[
     Cmd::Bookmarks, Cmd::Downloads, Cmd::Settings, Cmd::Memory, Cmd::Private, Cmd::ToggleBar,
     Cmd::Fullscreen, Cmd::Print, Cmd::ZoomIn, Cmd::ZoomOut, Cmd::ZoomReset, Cmd::Quit,
     Cmd::Burn, Cmd::Unfull, Cmd::Share, Cmd::Pip, Cmd::SideTabs, Cmd::Extensions, Cmd::Reader,
+    Cmd::Home,
 ];
 
 pub(crate) fn cmd_by_name(name: &str) -> Option<Cmd> {

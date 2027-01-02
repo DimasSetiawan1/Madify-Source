@@ -47,6 +47,7 @@ pub(crate) fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd
             VK_RIGHT => Forward,
             VK_D => FocusUrl,
             VK_P => Pip,
+            VK_HOME => Home,
             _ => return None,
         },
         (false, false, false) => match v {
@@ -123,6 +124,10 @@ impl App {
                     t.page = Page::Home;
                     self.focus_content();
                 }
+            }
+            Cmd::Home => {
+                self.cur().page = Page::Home;
+                self.focus_content();
             }
             Cmd::Forward => {
                 let t = self.cur();
